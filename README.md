@@ -36,7 +36,7 @@ docker compose ps
 curl http://127.0.0.1:8899/readyz
 ```
 
-O token de `BOTUAPI_API_TOKEN` é cadastrado apenas pelo SHA-256 como token bootstrap da empresa principal. Tokens adicionais são exibidos uma única vez na criação e podem receber os escopos `sessions:read`, `sessions:write`, `messages:send` e `tokens:write`.
+O token de `BOTUAPI_API_TOKEN` é cadastrado apenas pelo SHA-256 como token bootstrap da empresa principal. Tokens adicionais são exibidos uma única vez na criação e podem receber os escopos `sessions:read`, `sessions:write`, `messages:send`, `messages:read`, `webhooks:read`, `webhooks:write` e `tokens:write`.
 
 ## Empresas e tokens
 
@@ -57,6 +57,20 @@ curl -X POST http://127.0.0.1:8899/api/v1/companies/EMPRESA/tokens \
 ```
 
 Sessões são gravadas com `company_id`; listagem, consulta, QR, ações e envios verificam a empresa autenticada sem revelar a existência de recursos de outra empresa. A revogação de token é imediata pelo endpoint `DELETE /api/v1/companies/{empresa}/tokens/{token}`.
+
+## Idempotência e histórico
+
+Os quatro endpoints de envio aceitam `Idempotency-Key`. A chave é única por empresa e vinculada ao hash do payload. Uma repetição idêntica retorna a resposta persistida com `X-Idempotent-Replay: true`; a mesma chave com outro conteúdo retorna HTTP 409. Quando o cabeçalho não é enviado, a API gera uma chave e a devolve na resposta.
+
+```sh
+curl -X POST http://127.0.0.1:8899/api/v1/messages/text \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Idempotency-Key: pedido-12345678" \
+  -H 'Content-Type: application/json' \
+  -d '{"session_id":"SESSAO","to":"5514999999999","text":"Olá"}'
+```
+
+Use `GET /api/v1/messages` para consultar o histórico, com filtros opcionais `session_id`, `status`, `before` e `limit`. `GET /api/v1/messages/{id}` retorna um item. Os recibos do WhatsApp atualizam os estados persistidos para `delivered` e `read`.
 
 ## Fluxo de pareamento
 
@@ -99,7 +113,9 @@ Informe `webhook_url` ao criar a sessão. URLs privadas, loopback, credenciais e
 X-BotuAPI-Signature-256: sha256=HEX(HMAC-SHA256(BOTUAPI_WEBHOOK_SECRET, corpo_bruto))
 ```
 
-Os eventos e as entregas são persistidos atomicamente no SQLite. O entregador faz até oito tentativas, inclusive após reinício, com intervalos de 5 segundos, 30 segundos, 2 minutos, 10 minutos, 30 minutos, 2 horas e 6 horas. A consulta do histórico e o reenvio manual por API ainda não foram implementados.
+Os eventos e as entregas são persistidos atomicamente no banco da aplicação. O entregador faz até oito tentativas, inclusive após reinício, com intervalos de 5 segundos, 30 segundos, 2 minutos, 10 minutos, 30 minutos, 2 horas e 6 horas.
+
+O histórico de entrega está disponível em `GET /api/v1/webhooks/deliveries`. Entregas `failed` ou `delivered` podem ser novamente enfileiradas por `POST /api/v1/webhooks/deliveries/{event_id}/retry`. O endpoint expõe apenas esquema e host do destino, sem caminho ou parâmetros sensíveis.
 
 ## Build Linux e systemd
 
@@ -120,4 +136,4 @@ Para concluir a etapa 1 ainda são necessários um número autorizado e aparelho
 
 ## Limites desta entrega
 
-Ainda não foram implementados mídia, idempotência de envios, consulta/reenvio manual de webhooks, planos/cotas, auditoria completa, painel, OpenAPI completo ou adaptador Automa. O rate limit atual é por instância; uma implantação horizontal deverá movê-lo para armazenamento compartilhado.
+Ainda não foram implementados mídia, planos/cotas, auditoria completa, painel, OpenAPI completo ou adaptador Automa. O rate limit atual é por instância; uma implantação horizontal deverá movê-lo para armazenamento compartilhado.

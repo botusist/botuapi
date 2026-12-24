@@ -293,6 +293,7 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 }
 
 type SendResult struct {
+	RequestID string    `json:"request_id,omitempty"`
 	ID        string    `json:"id"`
 	Timestamp time.Time `json:"timestamp"`
 	State     string    `json:"state"`
@@ -465,6 +466,13 @@ func (m *Manager) handleEvent(sessionID string, rt *runtime, raw any) {
 		}
 		if eventType != "" {
 			for _, id := range evt.MessageIDs {
+				status := "delivered"
+				if eventType == "message.read" {
+					status = "read"
+				}
+				if err := m.store.UpdateMessageReceipt(ctx, sessionID, id, status, evt.Timestamp.UTC()); err != nil {
+					m.logger.Warn("falha ao atualizar recibo da mensagem", "session_id", sessionID, "message_id", id, "error", err)
+				}
 				m.publish(sessionID, eventType, map[string]any{"message_id": id, "timestamp": evt.Timestamp.UTC()})
 			}
 		}

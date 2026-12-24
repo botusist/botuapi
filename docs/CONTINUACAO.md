@@ -19,6 +19,7 @@ Atualizado em 24/12/2026 (America/Sao_Paulo).
 - Em 24/12/2026 foi iniciada a etapa SaaS: MySQL 8 separado das credenciais SQLite, empresas, tokens com hash/escopos/revogação, rate limit e isolamento de sessões por empresa.
 - Foram adicionados Dockerfile, Compose com MySQL 8.4 e migração `utf8mb4`.
 - Testes automatizados cobrem criação de empresa/token, autenticação, revogação, rate limit e não vazamento de sessões entre empresas.
+- Em 24/12/2026 foram adicionados idempotência de envio por empresa, histórico de mensagens/recibos e consulta/reenvio manual de webhooks.
 
 ## Correção necessária para os botões
 
@@ -78,10 +79,9 @@ Invoke-RestMethod -Method Post -Uri $url -Headers $headers `
 Depois da prova funcional inicial, ainda faltam principalmente:
 
 - backup e restauração do MySQL 8 (o esquema `utf8mb4` e as migrations iniciais já existem);
-- fila persistente, idempotência e histórico de estados;
+- fila persistente de mensagens para processamento assíncrono (idempotência e histórico de estados já existem);
 - endpoints dos demais tipos de mídia e consultas de mensagem/consumo;
 - planos, cotas e auditoria (autenticação, isolamento multiempresa, tokens e rate limit já foram iniciados);
-- consulta do histórico de webhooks e reenvio manual por API (a fila persistente e as retentativas já foram implementadas em SQLite);
 - painel administrativo incorporado com `go:embed` e Tailwind compilado;
 - OpenAPI, exemplos de integração, Docker Compose e documentação de VPS;
 - testes de isolamento, concorrência e recuperação.

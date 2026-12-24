@@ -89,6 +89,16 @@ func TestWebhookDeliveryLifecycle(t *testing.T) {
 	if _, err := store.ClaimWebhookDelivery(ctx, now.Add(3*time.Minute)); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("delivered item was claimed again: %v", err)
 	}
+	deliveries, err := store.ListWebhookDeliveries(ctx, DefaultCompanyID, "delivered", 10)
+	if err != nil || len(deliveries) != 1 || deliveries[0].EventID != "evt_test" {
+		t.Fatalf("delivery history missing: %+v, %v", deliveries, err)
+	}
+	if err := store.RetryWebhookDelivery(ctx, DefaultCompanyID, "evt_test", now.Add(4*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ClaimWebhookDelivery(ctx, now.Add(5*time.Minute)); err != nil {
+		t.Fatalf("manual retry was not claimable: %v", err)
+	}
 }
 
 func TestSaaSTokensAndCompanyIsolation(t *testing.T) {
@@ -140,5 +150,54 @@ func TestSaaSTokensAndCompanyIsolation(t *testing.T) {
 	}
 	if _, err := store.AuthenticateAPIToken(ctx, tokenHash[:]); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("revoked token authenticated: %v", err)
+	}
+}
+
+func TestMessageIdempotencyAndReceipts(t *testing.T) {
+	db, err := sql.Open("sqlite", "file:messages-test?mode=memory&cache=shared&_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := New(db)
+	ctx := context.Background()
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := store.CreateSession(ctx, Session{ID: "ses_messages", CompanyID: DefaultCompanyID, Name: "Messages", State: "created", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256([]byte("same payload"))
+	input := NewMessage{ID: "msg_one", CompanyID: DefaultCompanyID, SessionID: "ses_messages", IdempotencyKey: "key-12345678", RequestHash: hash[:], MessageType: "text", Recipient: "5514999999999", CreatedAt: now}
+	message, acquired, err := store.ClaimMessage(ctx, input)
+	if err != nil || !acquired || message.Status != "processing" {
+		t.Fatalf("message not acquired: %+v, %v, %v", message, acquired, err)
+	}
+	replay, acquired, err := store.ClaimMessage(ctx, NewMessage{ID: "msg_two", CompanyID: input.CompanyID, SessionID: input.SessionID, IdempotencyKey: input.IdempotencyKey, RequestHash: hash[:], MessageType: "text", Recipient: input.Recipient, CreatedAt: now})
+	if err != nil || acquired || replay.ID != message.ID {
+		t.Fatalf("idempotent replay failed: %+v, %v, %v", replay, acquired, err)
+	}
+	otherHash := sha256.Sum256([]byte("different payload"))
+	if _, _, err := store.ClaimMessage(ctx, NewMessage{ID: "msg_three", CompanyID: input.CompanyID, SessionID: input.SessionID, IdempotencyKey: input.IdempotencyKey, RequestHash: otherHash[:], MessageType: "text", Recipient: input.Recipient, CreatedAt: now}); !errors.Is(err, ErrIdempotencyConflict) {
+		t.Fatalf("different payload reused key: %v", err)
+	}
+	response := []byte(`{"request_id":"msg_one","id":"wa_one","state":"accepted_by_whatsapp_server"}`)
+	if err := store.CompleteMessage(ctx, input.CompanyID, message.ID, "wa_one", response, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateMessageReceipt(ctx, input.SessionID, "wa_one", "delivered", now.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateMessageReceipt(ctx, input.SessionID, "wa_one", "read", now.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.GetMessage(ctx, input.CompanyID, message.ID)
+	if err != nil || loaded.Status != "read" || loaded.DeliveredAt == nil || loaded.ReadAt == nil {
+		t.Fatalf("receipt history invalid: %+v, %v", loaded, err)
+	}
+	items, err := store.ListMessages(ctx, input.CompanyID, input.SessionID, "read", 10, time.Time{})
+	if err != nil || len(items) != 1 {
+		t.Fatalf("message history invalid: %+v, %v", items, err)
 	}
 }

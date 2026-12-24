@@ -18,7 +18,10 @@ var allowedTokenScopes = map[string]bool{
 	"sessions:read":  true,
 	"sessions:write": true,
 	"messages:send":  true,
+	"messages:read":  true,
 	"tokens:write":   true,
+	"webhooks:read":  true,
+	"webhooks:write": true,
 }
 
 func (s *Server) getCurrentCompany(w http.ResponseWriter, r *http.Request) {

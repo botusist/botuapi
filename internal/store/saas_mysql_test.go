@@ -49,6 +49,16 @@ func TestMySQLSaaSMigrationsAndLifecycle(t *testing.T) {
 	if err := store.CreateSession(ctx, session); err != nil {
 		t.Fatal(err)
 	}
+	requestHash := sha256.Sum256([]byte("ci-message"))
+	message, acquired, err := store.ClaimMessage(ctx, NewMessage{ID: "msg_ci_" + suffix, CompanyID: company.ID,
+		SessionID: session.ID, IdempotencyKey: "ci-key-" + suffix, RequestHash: requestHash[:], MessageType: "text",
+		Recipient: "5514999999999", CreatedAt: now})
+	if err != nil || !acquired {
+		t.Fatalf("MySQL message claim failed: %+v, %v", message, err)
+	}
+	if err := store.CompleteMessage(ctx, company.ID, message.ID, "wa_ci_"+suffix, []byte(`{"id":"wa"}`), now); err != nil {
+		t.Fatal(err)
+	}
 	items, err := store.ListSessionsByCompany(ctx, company.ID)
 	if err != nil || len(items) != 1 {
 		t.Fatalf("unexpected sessions: %+v, %v", items, err)
@@ -56,7 +66,21 @@ func TestMySQLSaaSMigrationsAndLifecycle(t *testing.T) {
 	if err := store.SaveEvent(ctx, "evt_ci_"+suffix, session.ID, "ci.test", []byte(`{"ok":true}`), "https://example.com/hook"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.ClaimWebhookDelivery(ctx, now.Add(time.Minute)); err != nil {
+	delivery, err := store.ClaimWebhookDelivery(ctx, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkWebhookDelivered(ctx, delivery.EventID, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	deliveries, err := store.ListWebhookDeliveries(ctx, company.ID, "delivered", 10)
+	if err != nil || len(deliveries) != 1 {
+		t.Fatalf("MySQL webhook history failed: %+v, %v", deliveries, err)
+	}
+	if err := store.RetryWebhookDelivery(ctx, company.ID, delivery.EventID, now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ClaimWebhookDelivery(ctx, now.Add(3*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -31,14 +31,18 @@ type Store struct {
 }
 
 type WebhookDelivery struct {
-	EventID       string
-	SessionID     string
-	EventType     string
-	WebhookURL    string
-	Payload       []byte
-	Status        string
-	AttemptCount  int
-	NextAttemptAt time.Time
+	EventID       string     `json:"event_id"`
+	SessionID     string     `json:"session_id"`
+	EventType     string     `json:"event_type"`
+	WebhookURL    string     `json:"-"`
+	Payload       []byte     `json:"-"`
+	Status        string     `json:"status"`
+	AttemptCount  int        `json:"attempt_count"`
+	NextAttemptAt time.Time  `json:"next_attempt_at"`
+	LastAttemptAt *time.Time `json:"last_attempt_at,omitempty"`
+	DeliveredAt   *time.Time `json:"delivered_at,omitempty"`
+	LastError     string     `json:"last_error,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
 }
 
 func New(db *sql.DB) *Store { return NewWithDialect(db, "sqlite") }
@@ -103,6 +107,28 @@ func (s *Store) Migrate(ctx context.Context) error {
 			FOREIGN KEY(event_id) REFERENCES botuapi_event(event_id) ON DELETE CASCADE
 		)`,
 		`CREATE INDEX IF NOT EXISTS botuapi_webhook_delivery_due_idx ON botuapi_webhook_delivery(status, next_attempt_at)`,
+		`CREATE TABLE IF NOT EXISTS botuapi_message (
+			id TEXT PRIMARY KEY,
+			company_id TEXT NOT NULL,
+			session_id TEXT NOT NULL,
+			idempotency_key TEXT NOT NULL,
+			request_hash BLOB NOT NULL,
+			message_type TEXT NOT NULL,
+			recipient TEXT NOT NULL,
+			provider_message_id TEXT NULL,
+			status TEXT NOT NULL,
+			response_json TEXT NOT NULL DEFAULT '',
+			last_error TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL,
+			delivered_at INTEGER NULL,
+			read_at INTEGER NULL,
+			UNIQUE(company_id, idempotency_key),
+			FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE,
+			FOREIGN KEY(session_id) REFERENCES botuapi_session(id) ON DELETE CASCADE
+		)`,
+		`CREATE INDEX IF NOT EXISTS botuapi_message_company_created_idx ON botuapi_message(company_id, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS botuapi_message_provider_idx ON botuapi_message(session_id, provider_message_id)`,
 		`UPDATE botuapi_webhook_delivery SET status = 'pending' WHERE status = 'processing'`,
 	}
 	for _, statement := range statements {
@@ -344,4 +370,66 @@ func (s *Store) MarkWebhookFailed(ctx context.Context, eventID, lastError string
 		next_attempt_at = COALESCE(?, next_attempt_at), last_error = ? WHERE event_id = ?`,
 		status, next, lastError, eventID)
 	return err
+}
+
+func (s *Store) ListWebhookDeliveries(ctx context.Context, companyID, status string, limit int) ([]WebhookDelivery, error) {
+	query := `SELECT d.event_id, e.session_id, e.type, d.webhook_url, d.status, d.attempt_count,
+		d.next_attempt_at, d.last_attempt_at, d.delivered_at, d.last_error, e.created_at
+		FROM botuapi_webhook_delivery d
+		JOIN botuapi_event e ON e.event_id = d.event_id
+		JOIN botuapi_session s ON s.id = e.session_id
+		WHERE s.company_id = ?`
+	args := []any{companyID}
+	if status != "" {
+		query += ` AND d.status = ?`
+		args = append(args, status)
+	}
+	query += ` ORDER BY e.created_at DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.DB.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WebhookDelivery
+	for rows.Next() {
+		var item WebhookDelivery
+		var next, created int64
+		var lastAttempt, delivered sql.NullInt64
+		if err := rows.Scan(&item.EventID, &item.SessionID, &item.EventType, &item.WebhookURL,
+			&item.Status, &item.AttemptCount, &next, &lastAttempt, &delivered, &item.LastError, &created); err != nil {
+			return nil, err
+		}
+		item.NextAttemptAt = time.UnixMilli(next).UTC()
+		item.CreatedAt = time.UnixMilli(created).UTC()
+		if lastAttempt.Valid {
+			value := time.UnixMilli(lastAttempt.Int64).UTC()
+			item.LastAttemptAt = &value
+		}
+		if delivered.Valid {
+			value := time.UnixMilli(delivered.Int64).UTC()
+			item.DeliveredAt = &value
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) RetryWebhookDelivery(ctx context.Context, companyID, eventID string, at time.Time) error {
+	result, err := s.DB.ExecContext(ctx, `UPDATE botuapi_webhook_delivery SET status = 'pending',
+		next_attempt_at = ?, last_error = '' WHERE event_id = ? AND status IN ('failed', 'delivered')
+		AND EXISTS (SELECT 1 FROM botuapi_event e JOIN botuapi_session s ON s.id = e.session_id
+			WHERE e.event_id = botuapi_webhook_delivery.event_id AND s.company_id = ?)`,
+		at.UTC().UnixMilli(), eventID, companyID)
+	if err != nil {
+		return err
+	}
+	if count, _ := result.RowsAffected(); count == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func ValidWebhookStatus(status string) bool {
+	return status == "pending" || status == "processing" || status == "delivered" || status == "failed"
 }

@@ -54,6 +54,10 @@ func New(manager *session.Manager, appDB, credentialDB *sql.DB, store *appstore.
 	mux.HandleFunc("POST /api/v1/messages/buttons", server.sendButtons)
 	mux.HandleFunc("POST /api/v1/messages/url-buttons", server.sendURLButtons)
 	mux.HandleFunc("POST /api/v1/messages/list", server.sendList)
+	mux.HandleFunc("GET /api/v1/messages", server.listMessages)
+	mux.HandleFunc("GET /api/v1/messages/{id}", server.getMessage)
+	mux.HandleFunc("GET /api/v1/webhooks/deliveries", server.listWebhookDeliveries)
+	mux.HandleFunc("POST /api/v1/webhooks/deliveries/{event_id}/retry", server.retryWebhookDelivery)
 	return server.recover(server.accessLog(server.authenticate(mux)))
 }
 
@@ -245,8 +249,9 @@ func (s *Server) sendText(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSession(w, r, "messages:send", v.SessionID) {
 		return
 	}
-	result, err := s.manager.SendText(r.Context(), v.SessionID, v.To, v.Text)
-	s.sendResponse(w, result, err)
+	s.sendIdempotent(w, r, "text", v.SessionID, v.To, v, func() (session.SendResult, error) {
+		return s.manager.SendText(r.Context(), v.SessionID, v.To, v.Text)
+	})
 }
 func (s *Server) sendButtons(w http.ResponseWriter, r *http.Request) {
 	var v buttonsRequest
@@ -256,8 +261,9 @@ func (s *Server) sendButtons(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSession(w, r, "messages:send", v.SessionID) {
 		return
 	}
-	result, err := s.manager.SendButtons(r.Context(), v.SessionID, v.To, v.Text, v.Footer, v.Buttons)
-	s.sendResponse(w, result, err)
+	s.sendIdempotent(w, r, "buttons", v.SessionID, v.To, v, func() (session.SendResult, error) {
+		return s.manager.SendButtons(r.Context(), v.SessionID, v.To, v.Text, v.Footer, v.Buttons)
+	})
 }
 func (s *Server) sendURLButtons(w http.ResponseWriter, r *http.Request) {
 	var v urlButtonsRequest
@@ -267,8 +273,9 @@ func (s *Server) sendURLButtons(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSession(w, r, "messages:send", v.SessionID) {
 		return
 	}
-	result, err := s.manager.SendURLButtons(r.Context(), v.SessionID, v.To, v.Text, v.Footer, v.Buttons)
-	s.sendResponse(w, result, err)
+	s.sendIdempotent(w, r, "url_buttons", v.SessionID, v.To, v, func() (session.SendResult, error) {
+		return s.manager.SendURLButtons(r.Context(), v.SessionID, v.To, v.Text, v.Footer, v.Buttons)
+	})
 }
 func (s *Server) sendList(w http.ResponseWriter, r *http.Request) {
 	var v listRequest
@@ -278,18 +285,9 @@ func (s *Server) sendList(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSession(w, r, "messages:send", v.SessionID) {
 		return
 	}
-	result, err := s.manager.SendList(r.Context(), v.SessionID, v.To, v.Title, v.Text, v.ButtonText, v.Footer, v.Sections)
-	s.sendResponse(w, result, err)
-}
-
-func (s *Server) sendResponse(w http.ResponseWriter, result session.SendResult, err error) {
-	if err != nil {
-		s.handleError(w, err)
-		return
-	}
-	// This is deliberately 200, not "delivered": SendMessage only proves that
-	// the WhatsApp server accepted the stanza. Delivery/read arrive as receipts.
-	writeJSON(w, http.StatusOK, result)
+	s.sendIdempotent(w, r, "list", v.SessionID, v.To, v, func() (session.SendResult, error) {
+		return s.manager.SendList(r.Context(), v.SessionID, v.To, v.Title, v.Text, v.ButtonText, v.Footer, v.Sections)
+	})
 }
 
 func (s *Server) authenticate(next http.Handler) http.Handler {

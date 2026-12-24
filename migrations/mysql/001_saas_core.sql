@@ -58,3 +58,26 @@ CREATE TABLE IF NOT EXISTS botuapi_webhook_delivery (
     INDEX botuapi_webhook_delivery_due_idx(status, next_attempt_at),
     CONSTRAINT botuapi_webhook_event_fk FOREIGN KEY(event_id) REFERENCES botuapi_event(event_id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS botuapi_message (
+    id VARCHAR(40) PRIMARY KEY,
+    company_id VARCHAR(40) NOT NULL,
+    session_id VARCHAR(40) NOT NULL,
+    idempotency_key VARCHAR(191) NOT NULL,
+    request_hash BINARY(32) NOT NULL,
+    message_type VARCHAR(40) NOT NULL,
+    recipient VARCHAR(32) NOT NULL,
+    provider_message_id VARCHAR(191) NULL,
+    status VARCHAR(32) NOT NULL,
+    response_json JSON NULL,
+    last_error TEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL,
+    delivered_at BIGINT NULL,
+    read_at BIGINT NULL,
+    UNIQUE KEY botuapi_message_idempotency_uq(company_id, idempotency_key),
+    INDEX botuapi_message_company_created_idx(company_id, created_at DESC),
+    INDEX botuapi_message_provider_idx(session_id, provider_message_id),
+    CONSTRAINT botuapi_message_company_fk FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE,
+    CONSTRAINT botuapi_message_session_fk FOREIGN KEY(session_id) REFERENCES botuapi_session(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

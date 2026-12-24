@@ -50,7 +50,7 @@ func (s *Server) requireSession(w http.ResponseWriter, r *http.Request, scope, s
 	if !s.requireScope(w, r, scope) {
 		return false
 	}
-	item, err := s.manager.Get(r.Context(), sessionID)
+	item, err := s.store.GetSession(r.Context(), sessionID)
 	if err != nil {
 		s.handleError(w, err)
 		return false
