@@ -110,7 +110,7 @@ func (m *Manager) addClient(id string, device *waStore.Device) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) Create(ctx context.Context, name, webhookURL string) (appstore.Session, error) {
+func (m *Manager) Create(ctx context.Context, companyID, name, webhookURL string) (appstore.Session, error) {
 	if strings.TrimSpace(name) == "" {
 		return appstore.Session{}, errors.New("name e obrigatorio")
 	}
@@ -118,7 +118,7 @@ func (m *Manager) Create(ctx context.Context, name, webhookURL string) (appstore
 		return appstore.Session{}, err
 	}
 	now := time.Now().UTC()
-	item := appstore.Session{ID: "ses_" + strings.ReplaceAll(uuid.NewString(), "-", ""), Name: strings.TrimSpace(name), WebhookURL: webhookURL, State: "created", CreatedAt: now, UpdatedAt: now}
+	item := appstore.Session{ID: "ses_" + strings.ReplaceAll(uuid.NewString(), "-", ""), CompanyID: companyID, Name: strings.TrimSpace(name), WebhookURL: webhookURL, State: "created", CreatedAt: now, UpdatedAt: now}
 	if err := m.store.CreateSession(ctx, item); err != nil {
 		return appstore.Session{}, err
 	}
@@ -139,8 +139,8 @@ func (m *Manager) Get(ctx context.Context, id string) (appstore.Session, error) 
 	return item, nil
 }
 
-func (m *Manager) List(ctx context.Context) ([]appstore.Session, error) {
-	return m.store.ListSessions(ctx)
+func (m *Manager) List(ctx context.Context, companyID string) ([]appstore.Session, error) {
+	return m.store.ListSessionsByCompany(ctx, companyID)
 }
 
 func (m *Manager) runtime(id string) (*runtime, bool) {

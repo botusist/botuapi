@@ -1,12 +1,12 @@
-# BotuAPI Server — prova funcional da etapa 1
+# BotuAPI Server — API SaaS multiempresa
 
-Servidor independente em Go que incorpora `whatsmeow` e implementa a primeira etapa: sessões, QR Code renovável, persistência de credenciais, reconexão após reinício, texto, quick replies, botões de URL, listas e recebimento da seleção por webhook.
+Servidor independente em Go que incorpora `whatsmeow` e oferece sessões isoladas por empresa, tokens com hash e escopos, rate limit, QR Code renovável, reconexão após reinício, texto, quick replies, botões de URL, listas e webhooks persistentes.
 
 ## Estado real da implementação
 
 O código compila e os testes automatizados locais passam. Em 23/12/2026 foram homologados em aparelho real: pareamento e recuperação da sessão, texto UTF-8, entrega, leitura, botões `quick_reply` e o evento `message.button_clicked`. Botões de URL e listas continuam experimentais até homologação própria. Uma resposta bem-sucedida de envio significa somente que o servidor do WhatsApp aceitou a mensagem; entrega e leitura são eventos separados.
 
-O `sqlstore` da revisão fixada do whatsmeow declara suporte completo apenas a SQLite e PostgreSQL. Como o produto exige MySQL e proíbe PostgreSQL, esta etapa usa SQLite exclusivamente para as credenciais geridas pelo próprio whatsmeow. Não foi criado um adaptador MySQL incompleto. MySQL 8 para empresas, filas, consumo e auditoria pertence à próxima etapa; um adaptador de credenciais só deve ser feito depois de validar todas as interfaces públicas e a suíte completa de persistência criptográfica.
+O SQLite fica restrito às credenciais criptográficas geridas pelo `sqlstore` oficial do whatsmeow. Empresas, tokens, sessões, eventos e entregas de webhook podem usar MySQL 8 com `utf8mb4` por meio de `BOTUAPI_APP_DRIVER=mysql`. O modo SQLite permanece disponível para desenvolvimento e migra automaticamente a instalação local anterior.
 
 ## Dependências de runtime
 
@@ -25,6 +25,38 @@ go run ./cmd/botuapi
 ```
 
 O endereço padrão é `:8899`. `GET /healthz` e `GET /readyz` não exigem autenticação; as demais rotas exigem `Authorization: Bearer TOKEN`.
+
+## Executar a pilha SaaS com MySQL
+
+Copie `.env.example` para `.env`, troque todas as senhas e segredos e execute:
+
+```sh
+docker compose up --build -d
+docker compose ps
+curl http://127.0.0.1:8899/readyz
+```
+
+O token de `BOTUAPI_API_TOKEN` é cadastrado apenas pelo SHA-256 como token bootstrap da empresa principal. Tokens adicionais são exibidos uma única vez na criação e podem receber os escopos `sessions:read`, `sessions:write`, `messages:send` e `tokens:write`.
+
+## Empresas e tokens
+
+O token bootstrap pode criar uma empresa:
+
+```sh
+curl -X POST http://127.0.0.1:8899/api/v1/companies \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"Cliente A"}'
+```
+
+Depois, emita um token limitado para o ID retornado:
+
+```sh
+curl -X POST http://127.0.0.1:8899/api/v1/companies/EMPRESA/tokens \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"Integração","scopes":["sessions:read","sessions:write","messages:send"],"rate_limit_per_minute":120}'
+```
+
+Sessões são gravadas com `company_id`; listagem, consulta, QR, ações e envios verificam a empresa autenticada sem revelar a existência de recursos de outra empresa. A revogação de token é imediata pelo endpoint `DELETE /api/v1/companies/{empresa}/tokens/{token}`.
 
 ## Fluxo de pareamento
 
@@ -88,4 +120,4 @@ Para concluir a etapa 1 ainda são necessários um número autorizado e aparelho
 
 ## Limites desta entrega
 
-Ainda não foram implementados mídia, fila MySQL, multiempresa, tokens por empresa/escopos, rate limit, idempotência, consulta/reenvio manual de webhooks, painel, planos, OpenAPI completo ou adaptador Automa. Esses itens pertencem às etapas seguintes, depois da prova real dos recursos interativos.
+Ainda não foram implementados mídia, idempotência de envios, consulta/reenvio manual de webhooks, planos/cotas, auditoria completa, painel, OpenAPI completo ou adaptador Automa. O rate limit atual é por instância; uma implantação horizontal deverá movê-lo para armazenamento compartilhado.

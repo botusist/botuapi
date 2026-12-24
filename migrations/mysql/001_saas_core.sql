@@ -1,0 +1,60 @@
+CREATE TABLE IF NOT EXISTS botuapi_company (
+    id VARCHAR(40) PRIMARY KEY,
+    name VARCHAR(160) NOT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'active',
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL,
+    INDEX botuapi_company_status_idx(status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS botuapi_api_token (
+    id VARCHAR(40) PRIMARY KEY,
+    company_id VARCHAR(40) NOT NULL,
+    name VARCHAR(160) NOT NULL,
+    token_hash BINARY(32) NOT NULL UNIQUE,
+    scopes TEXT NOT NULL,
+    rate_limit_per_minute INT NOT NULL DEFAULT 120,
+    created_at BIGINT NOT NULL,
+    last_used_at BIGINT NULL,
+    revoked_at BIGINT NULL,
+    INDEX botuapi_api_token_company_idx(company_id),
+    CONSTRAINT botuapi_api_token_company_fk FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS botuapi_session (
+    id VARCHAR(40) PRIMARY KEY,
+    company_id VARCHAR(40) NOT NULL,
+    name VARCHAR(160) NOT NULL,
+    device_jid VARCHAR(191) NULL UNIQUE,
+    webhook_url TEXT NOT NULL,
+    state VARCHAR(40) NOT NULL DEFAULT 'created',
+    last_error TEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL,
+    last_connected_at BIGINT NULL,
+    INDEX botuapi_session_company_created_idx(company_id, created_at),
+    CONSTRAINT botuapi_session_company_fk FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS botuapi_event (
+    event_id VARCHAR(40) PRIMARY KEY,
+    session_id VARCHAR(40) NOT NULL,
+    type VARCHAR(80) NOT NULL,
+    payload_json JSON NOT NULL,
+    created_at BIGINT NOT NULL,
+    INDEX botuapi_event_session_created_idx(session_id, created_at DESC),
+    CONSTRAINT botuapi_event_session_fk FOREIGN KEY(session_id) REFERENCES botuapi_session(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS botuapi_webhook_delivery (
+    event_id VARCHAR(40) PRIMARY KEY,
+    webhook_url TEXT NOT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'pending',
+    attempt_count INT NOT NULL DEFAULT 0,
+    next_attempt_at BIGINT NOT NULL,
+    last_attempt_at BIGINT NULL,
+    delivered_at BIGINT NULL,
+    last_error TEXT NOT NULL,
+    INDEX botuapi_webhook_delivery_due_idx(status, next_attempt_at),
+    CONSTRAINT botuapi_webhook_event_fk FOREIGN KEY(event_id) REFERENCES botuapi_event(event_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -1,0 +1,9 @@
+.git
+.env
+bin
+data
+qr.png
+*.db
+*.db-shm
+*.db-wal
+*.log

@@ -10,8 +10,11 @@ import (
 
 var ErrNotFound = errors.New("nao encontrado")
 
+const DefaultCompanyID = "cmp_default"
+
 type Session struct {
 	ID              string     `json:"id"`
+	CompanyID       string     `json:"company_id"`
 	Name            string     `json:"name"`
 	DeviceJID       string     `json:"device_jid,omitempty"`
 	WebhookURL      string     `json:"webhook_url,omitempty"`
@@ -22,7 +25,10 @@ type Session struct {
 	LastConnectedAt *time.Time `json:"last_connected_at,omitempty"`
 }
 
-type Store struct{ DB *sql.DB }
+type Store struct {
+	DB      *sql.DB
+	Dialect string
+}
 
 type WebhookDelivery struct {
 	EventID       string
@@ -35,10 +41,36 @@ type WebhookDelivery struct {
 	NextAttemptAt time.Time
 }
 
-func New(db *sql.DB) *Store { return &Store{DB: db} }
+func New(db *sql.DB) *Store { return NewWithDialect(db, "sqlite") }
+
+func NewWithDialect(db *sql.DB, dialect string) *Store {
+	return &Store{DB: db, Dialect: dialect}
+}
 
 func (s *Store) Migrate(ctx context.Context) error {
+	if s.Dialect == "mysql" {
+		return s.migrateMySQL(ctx)
+	}
 	statements := []string{
+		`CREATE TABLE IF NOT EXISTS botuapi_company (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			status TEXT NOT NULL DEFAULT 'active',
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS botuapi_api_token (
+			id TEXT PRIMARY KEY,
+			company_id TEXT NOT NULL,
+			name TEXT NOT NULL,
+			token_hash BLOB NOT NULL UNIQUE,
+			scopes TEXT NOT NULL,
+			rate_limit_per_minute INTEGER NOT NULL DEFAULT 120,
+			created_at INTEGER NOT NULL,
+			last_used_at INTEGER NULL,
+			revoked_at INTEGER NULL,
+			FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE
+		)`,
 		`CREATE TABLE IF NOT EXISTS botuapi_session (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
@@ -78,26 +110,87 @@ func (s *Store) Migrate(ctx context.Context) error {
 			return fmt.Errorf("migrate application store: %w", err)
 		}
 	}
+	if err := s.ensureSQLiteCompanyColumn(ctx); err != nil {
+		return err
+	}
+	if _, err := s.DB.ExecContext(ctx, `INSERT OR IGNORE INTO botuapi_company(id, name, status, created_at, updated_at)
+		VALUES (?, ?, 'active', ?, ?)`, DefaultCompanyID, "Empresa principal", time.Now().UTC().UnixMilli(), time.Now().UTC().UnixMilli()); err != nil {
+		return fmt.Errorf("seed default company: %w", err)
+	}
+	if _, err := s.DB.ExecContext(ctx, `UPDATE botuapi_session SET company_id = ? WHERE company_id = '' OR company_id IS NULL`, DefaultCompanyID); err != nil {
+		return fmt.Errorf("assign existing sessions: %w", err)
+	}
 	return nil
 }
 
+func (s *Store) ensureSQLiteCompanyColumn(ctx context.Context) error {
+	rows, err := s.DB.QueryContext(ctx, `PRAGMA table_info(botuapi_session)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	found := false
+	for rows.Next() {
+		var cid int
+		var name, columnType string
+		var notNull, primaryKey int
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+			return err
+		}
+		if name == "company_id" {
+			found = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if found {
+		return nil
+	}
+	_, err = s.DB.ExecContext(ctx, `ALTER TABLE botuapi_session ADD COLUMN company_id TEXT NOT NULL DEFAULT 'cmp_default'`)
+	return err
+}
+
 func (s *Store) CreateSession(ctx context.Context, session Session) error {
+	if session.CompanyID == "" {
+		session.CompanyID = DefaultCompanyID
+	}
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO botuapi_session
-		(id, name, webhook_url, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		session.ID, session.Name, session.WebhookURL, session.State,
+		(id, company_id, name, webhook_url, state, last_error, created_at, updated_at) VALUES (?, ?, ?, ?, ?, '', ?, ?)`,
+		session.ID, session.CompanyID, session.Name, session.WebhookURL, session.State,
 		session.CreatedAt.UnixMilli(), session.UpdatedAt.UnixMilli())
 	return err
 }
 
 func (s *Store) GetSession(ctx context.Context, id string) (Session, error) {
-	row := s.DB.QueryRowContext(ctx, `SELECT id, name, COALESCE(device_jid, ''), webhook_url,
+	row := s.DB.QueryRowContext(ctx, `SELECT id, company_id, name, COALESCE(device_jid, ''), webhook_url,
 		state, last_error, created_at, updated_at, last_connected_at FROM botuapi_session WHERE id = ?`, id)
 	return scanSession(row)
 }
 
 func (s *Store) ListSessions(ctx context.Context) ([]Session, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, name, COALESCE(device_jid, ''), webhook_url,
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, company_id, name, COALESCE(device_jid, ''), webhook_url,
 		state, last_error, created_at, updated_at, last_connected_at FROM botuapi_session ORDER BY created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var sessions []Session
+	for rows.Next() {
+		session, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		sessions = append(sessions, session)
+	}
+	return sessions, rows.Err()
+}
+
+func (s *Store) ListSessionsByCompany(ctx context.Context, companyID string) ([]Session, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, company_id, name, COALESCE(device_jid, ''), webhook_url,
+		state, last_error, created_at, updated_at, last_connected_at FROM botuapi_session
+		WHERE company_id = ? ORDER BY created_at`, companyID)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +212,7 @@ func scanSession(row scanner) (Session, error) {
 	var session Session
 	var created, updated int64
 	var connected sql.NullInt64
-	if err := row.Scan(&session.ID, &session.Name, &session.DeviceJID, &session.WebhookURL,
+	if err := row.Scan(&session.ID, &session.CompanyID, &session.Name, &session.DeviceJID, &session.WebhookURL,
 		&session.State, &session.LastError, &created, &updated, &connected); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Session{}, ErrNotFound
@@ -182,7 +275,7 @@ func (s *Store) SaveEvent(ctx context.Context, id, sessionID, eventType string, 
 	}
 	if webhookURL != "" {
 		if _, err = tx.ExecContext(ctx, `INSERT INTO botuapi_webhook_delivery
-			(event_id, webhook_url, status, attempt_count, next_attempt_at) VALUES (?, ?, 'pending', 0, ?)`,
+			(event_id, webhook_url, status, attempt_count, next_attempt_at, last_error) VALUES (?, ?, 'pending', 0, ?, '')`,
 			id, webhookURL, now); err != nil {
 			return err
 		}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	_ "github.com/go-sql-driver/mysql"
 	sqlite "modernc.org/sqlite"
 
 	"go.mau.fi/whatsmeow/store/sqlstore"
@@ -45,25 +47,49 @@ func main() {
 	// modernc is pure Go and registers "sqlite". whatsmeow's dbutil expects the
 	// conventional dialect/driver name "sqlite3", so register a safe alias.
 	sql.Register("sqlite3", &sqlite.Driver{})
-	db, err := sql.Open("sqlite3", cfg.StoreDSN)
+	credentialDB, err := sql.Open("sqlite3", cfg.StoreDSN)
 	if err != nil {
 		logger.Error("falha ao abrir armazenamento", "error", err)
 		os.Exit(1)
 	}
-	db.SetMaxOpenConns(1)
-	defer db.Close()
+	credentialDB.SetMaxOpenConns(1)
+	defer credentialDB.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	container := sqlstore.NewWithDB(db, "sqlite3", logging.NewWhatsmeow(logger, "database"))
+	container := sqlstore.NewWithDB(credentialDB, "sqlite3", logging.NewWhatsmeow(logger, "database"))
 	if err := container.Upgrade(ctx); err != nil {
 		cancel()
 		logger.Error("falha ao migrar sqlstore whatsmeow", "error", err)
 		os.Exit(1)
 	}
-	store := appstore.New(db)
+	applicationDB := credentialDB
+	if cfg.AppDriver == "mysql" {
+		applicationDB, err = sql.Open("mysql", cfg.AppDSN)
+		if err != nil {
+			cancel()
+			logger.Error("falha ao abrir MySQL da aplicacao", "error", err)
+			os.Exit(1)
+		}
+		applicationDB.SetMaxOpenConns(25)
+		applicationDB.SetMaxIdleConns(5)
+		applicationDB.SetConnMaxLifetime(5 * time.Minute)
+		defer applicationDB.Close()
+		if err := applicationDB.PingContext(ctx); err != nil {
+			cancel()
+			logger.Error("falha ao conectar ao MySQL da aplicacao", "error", err)
+			os.Exit(1)
+		}
+	}
+	store := appstore.NewWithDialect(applicationDB, cfg.AppDriver)
 	if err := store.Migrate(ctx); err != nil {
 		cancel()
 		logger.Error("falha ao migrar metadados", "error", err)
+		os.Exit(1)
+	}
+	bootstrapHash := sha256.Sum256([]byte(cfg.APIToken))
+	if err := store.EnsureBootstrapAPIToken(ctx, bootstrapHash[:]); err != nil {
+		cancel()
+		logger.Error("falha ao configurar token bootstrap", "error", err)
 		os.Exit(1)
 	}
 	dispatcher := webhook.New(cfg.WebhookSecret, logger)
@@ -78,7 +104,7 @@ func main() {
 	cancel()
 	go manager.RestoreConnections(context.Background())
 
-	httpServer := &http.Server{Addr: cfg.ListenAddr, Handler: api.New(manager, db, cfg.APIToken, logger), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+	httpServer := &http.Server{Addr: cfg.ListenAddr, Handler: api.New(manager, applicationDB, credentialDB, store, logger), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 	errorsCh := make(chan error, 1)
 	go func() {
 		logger.Info("servidor iniciado", "listen_addr", cfg.ListenAddr)

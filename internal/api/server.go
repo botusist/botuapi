@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -22,19 +21,25 @@ import (
 )
 
 type Server struct {
-	manager   *session.Manager
-	db        *sql.DB
-	logger    *slog.Logger
-	tokenHash [32]byte
-	startedAt time.Time
+	manager      *session.Manager
+	appDB        *sql.DB
+	credentialDB *sql.DB
+	store        *appstore.Store
+	logger       *slog.Logger
+	limiter      *tokenLimiter
+	startedAt    time.Time
 }
 
-func New(manager *session.Manager, db *sql.DB, token string, logger *slog.Logger) http.Handler {
-	server := &Server{manager: manager, db: db, logger: logger, tokenHash: sha256.Sum256([]byte(token)), startedAt: time.Now().UTC()}
+func New(manager *session.Manager, appDB, credentialDB *sql.DB, store *appstore.Store, logger *slog.Logger) http.Handler {
+	server := &Server{manager: manager, appDB: appDB, credentialDB: credentialDB, store: store, logger: logger, limiter: newTokenLimiter(), startedAt: time.Now().UTC()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", server.health)
 	mux.HandleFunc("GET /readyz", server.ready)
 	mux.HandleFunc("GET /api/v1/info", server.info)
+	mux.HandleFunc("GET /api/v1/company", server.getCurrentCompany)
+	mux.HandleFunc("POST /api/v1/companies", server.createCompany)
+	mux.HandleFunc("POST /api/v1/companies/{id}/tokens", server.createAPIToken)
+	mux.HandleFunc("DELETE /api/v1/companies/{id}/tokens/{token_id}", server.revokeAPIToken)
 	mux.HandleFunc("POST /api/v1/sessions", server.createSession)
 	mux.HandleFunc("GET /api/v1/sessions", server.listSessions)
 	mux.HandleFunc("GET /api/v1/sessions/{id}", server.getSession)
@@ -59,9 +64,15 @@ func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
-	if err := s.db.PingContext(ctx); err != nil {
+	if err := s.appDB.PingContext(ctx); err != nil {
 		problem(w, http.StatusServiceUnavailable, "not_ready", "armazenamento indisponivel")
 		return
+	}
+	if s.credentialDB != s.appDB {
+		if err := s.credentialDB.PingContext(ctx); err != nil {
+			problem(w, http.StatusServiceUnavailable, "not_ready", "armazenamento de credenciais indisponivel")
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ready"})
 }
@@ -78,7 +89,7 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"name": "BotuAPI Server", "version": version, "revision": revision, "uptime_seconds": int64(time.Since(s.startedAt).Seconds()), "api": "v1", "storage": map[string]string{"whatsmeow_credentials": "sqlite (sqlstore oficial)", "commercial_data": "nao implementado nesta etapa"}})
+	writeJSON(w, http.StatusOK, map[string]any{"name": "BotuAPI Server", "version": version, "revision": revision, "uptime_seconds": int64(time.Since(s.startedAt).Seconds()), "api": "v1", "storage": map[string]string{"whatsmeow_credentials": "sqlite (sqlstore oficial)", "application_data": s.store.Dialect}})
 }
 
 type createSessionRequest struct {
@@ -87,11 +98,14 @@ type createSessionRequest struct {
 }
 
 func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
+	if !s.requireScope(w, r, "sessions:write") {
+		return
+	}
 	var request createSessionRequest
 	if !decode(w, r, &request) {
 		return
 	}
-	item, err := s.manager.Create(r.Context(), request.Name, request.WebhookURL)
+	item, err := s.manager.Create(r.Context(), principalFrom(r.Context()).CompanyID, request.Name, request.WebhookURL)
 	if err != nil {
 		problem(w, http.StatusUnprocessableEntity, "invalid_session", err.Error())
 		return
@@ -100,7 +114,10 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
-	items, err := s.manager.List(r.Context())
+	if !s.requireScope(w, r, "sessions:read") {
+		return
+	}
+	items, err := s.manager.List(r.Context(), principalFrom(r.Context()).CompanyID)
 	if err != nil {
 		s.internal(w, err)
 		return
@@ -112,15 +129,24 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
+	if !s.requireScope(w, r, "sessions:read") {
+		return
+	}
 	item, err := s.manager.Get(r.Context(), r.PathValue("id"))
 	if err != nil {
 		s.handleError(w, err)
+		return
+	}
+	if !s.authorizeCompany(w, r, item.CompanyID) {
 		return
 	}
 	writeJSON(w, http.StatusOK, item)
 }
 
 func (s *Server) getQR(w http.ResponseWriter, r *http.Request) {
+	if !s.requireSession(w, r, "sessions:read", r.PathValue("id")) {
+		return
+	}
 	qr, err := s.manager.GetQR(r.PathValue("id"))
 	if err != nil {
 		s.handleError(w, err)
@@ -129,7 +155,10 @@ func (s *Server) getQR(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, qr)
 }
 
-func (s *Server) capabilities(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
+	if !s.requireSession(w, r, "sessions:read", r.PathValue("id")) {
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"text":                map[string]string{"status": "available", "verification": "device_verified_2026-12-23"},
 		"quick_reply_buttons": map[string]string{"status": "available", "verification": "device_verified_2026-12-23"},
@@ -149,6 +178,9 @@ func (s *Server) disconnect(w http.ResponseWriter, r *http.Request) {
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) { s.action(w, r, s.manager.Logout) }
 
 func (s *Server) action(w http.ResponseWriter, r *http.Request, action func(context.Context, string) error) {
+	if !s.requireSession(w, r, "sessions:write", r.PathValue("id")) {
+		return
+	}
 	if err := action(r.Context(), r.PathValue("id")); err != nil {
 		s.handleError(w, err)
 		return
@@ -162,6 +194,9 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, action func(cont
 }
 
 func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
+	if !s.requireSession(w, r, "sessions:write", r.PathValue("id")) {
+		return
+	}
 	if r.URL.Query().Get("confirm") != "true" {
 		problem(w, http.StatusConflict, "confirmation_required", "use ?confirm=true para excluir credenciais e metadados")
 		return
@@ -207,12 +242,18 @@ func (s *Server) sendText(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &v) {
 		return
 	}
+	if !s.requireSession(w, r, "messages:send", v.SessionID) {
+		return
+	}
 	result, err := s.manager.SendText(r.Context(), v.SessionID, v.To, v.Text)
 	s.sendResponse(w, result, err)
 }
 func (s *Server) sendButtons(w http.ResponseWriter, r *http.Request) {
 	var v buttonsRequest
 	if !decode(w, r, &v) {
+		return
+	}
+	if !s.requireSession(w, r, "messages:send", v.SessionID) {
 		return
 	}
 	result, err := s.manager.SendButtons(r.Context(), v.SessionID, v.To, v.Text, v.Footer, v.Buttons)
@@ -223,12 +264,18 @@ func (s *Server) sendURLButtons(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &v) {
 		return
 	}
+	if !s.requireSession(w, r, "messages:send", v.SessionID) {
+		return
+	}
 	result, err := s.manager.SendURLButtons(r.Context(), v.SessionID, v.To, v.Text, v.Footer, v.Buttons)
 	s.sendResponse(w, result, err)
 }
 func (s *Server) sendList(w http.ResponseWriter, r *http.Request) {
 	var v listRequest
 	if !decode(w, r, &v) {
+		return
+	}
+	if !s.requireSession(w, r, "messages:send", v.SessionID) {
 		return
 	}
 	result, err := s.manager.SendList(r.Context(), v.SessionID, v.To, v.Title, v.Text, v.ButtonText, v.Footer, v.Sections)
@@ -257,11 +304,23 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			return
 		}
 		candidate := sha256.Sum256([]byte(strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))))
-		if subtle.ConstantTimeCompare(candidate[:], s.tokenHash[:]) != 1 {
+		token, err := s.store.AuthenticateAPIToken(r.Context(), candidate[:])
+		if errors.Is(err, appstore.ErrNotFound) {
 			problem(w, http.StatusUnauthorized, "unauthorized", "Bearer token invalido")
 			return
 		}
-		next.ServeHTTP(w, r)
+		if err != nil {
+			s.internal(w, err)
+			return
+		}
+		if allowed, retryAfter := s.limiter.Allow(token.ID, token.RateLimitPerMinute, time.Now()); !allowed {
+			w.Header().Set("Retry-After", fmt.Sprint(int(retryAfter.Seconds())+1))
+			problem(w, http.StatusTooManyRequests, "rate_limit_exceeded", "limite de requisicoes do token excedido")
+			return
+		}
+		_ = s.store.TouchAPIToken(r.Context(), token.ID, time.Now().UTC())
+		ctx := context.WithValue(r.Context(), principalContextKey{}, principal{APIToken: token})
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
