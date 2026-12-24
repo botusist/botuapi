@@ -105,6 +105,20 @@ curl -sS -X POST http://127.0.0.1:8899/api/v1/messages/buttons \
 
 Botões de URL usam `/api/v1/messages/url-buttons` e listas usam `/api/v1/messages/list`; eles são separados para permitir homologação e relatório de compatibilidade independentes.
 
+## Enviar mídia
+
+Imagem, áudio, vídeo, documento e figurinha usam, respectivamente, `/api/v1/messages/image`, `/audio`, `/video`, `/document` e `/sticker`. Envie `multipart/form-data` com `session_id`, `to`, `file` e, quando aplicável, `caption` e `ptt`. O limite atual é 32 MiB. Figurinha exige WebP; documentos preservam o nome do arquivo.
+
+```sh
+curl -X POST http://127.0.0.1:8899/api/v1/messages/document \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Idempotency-Key: documento-12345678" \
+  -F session_id=SESSAO -F to=5514999999999 \
+  -F caption='Contrato' -F file=@contrato.pdf
+```
+
+Os uploads usam a criptografia e o armazenamento de mídia do whatsmeow. Os formatos estão implementados, mas permanecem `experimental` até homologação separada em aparelho real.
+
 ## Webhooks
 
 Informe `webhook_url` ao criar a sessão. URLs privadas, loopback, credenciais embutidas e redirecionamentos são rejeitados. O corpo contém `event_id`, `type`, `timestamp`, `session_id` e `data`, sem credenciais de sessão. A assinatura está em:
@@ -136,4 +150,4 @@ Para concluir a etapa 1 ainda são necessários um número autorizado e aparelho
 
 ## Limites desta entrega
 
-Ainda não foram implementados mídia, planos/cotas, auditoria completa, painel, OpenAPI completo ou adaptador Automa. O rate limit atual é por instância; uma implantação horizontal deverá movê-lo para armazenamento compartilhado.
+Ainda não foram implementados planos/cotas, auditoria completa, painel, OpenAPI completo ou adaptador Automa. A mídia ainda requer homologação em aparelho real. O rate limit atual é por instância; uma implantação horizontal deverá movê-lo para armazenamento compartilhado.

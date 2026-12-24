@@ -54,6 +54,11 @@ func New(manager *session.Manager, appDB, credentialDB *sql.DB, store *appstore.
 	mux.HandleFunc("POST /api/v1/messages/buttons", server.sendButtons)
 	mux.HandleFunc("POST /api/v1/messages/url-buttons", server.sendURLButtons)
 	mux.HandleFunc("POST /api/v1/messages/list", server.sendList)
+	mux.HandleFunc("POST /api/v1/messages/image", server.sendImage)
+	mux.HandleFunc("POST /api/v1/messages/audio", server.sendAudio)
+	mux.HandleFunc("POST /api/v1/messages/video", server.sendVideo)
+	mux.HandleFunc("POST /api/v1/messages/document", server.sendDocument)
+	mux.HandleFunc("POST /api/v1/messages/sticker", server.sendSticker)
 	mux.HandleFunc("GET /api/v1/messages", server.listMessages)
 	mux.HandleFunc("GET /api/v1/messages/{id}", server.getMessage)
 	mux.HandleFunc("GET /api/v1/webhooks/deliveries", server.listWebhookDeliveries)
@@ -168,7 +173,7 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 		"quick_reply_buttons": map[string]string{"status": "available", "verification": "device_verified_2026-12-23"},
 		"url_buttons":         map[string]string{"status": "experimental", "verification": "not_device_verified"},
 		"lists":               map[string]string{"status": "experimental", "verification": "not_device_verified"},
-		"media":               map[string]string{"status": "unavailable", "reason": "not_implemented_in_phase_1"},
+		"media":               map[string]string{"status": "experimental", "types": "image,audio,video,document,sticker", "verification": "not_device_verified"},
 	})
 }
 
@@ -368,7 +373,7 @@ func decode(w http.ResponseWriter, r *http.Request, destination any) bool {
 
 func (s *Server) handleError(w http.ResponseWriter, err error) {
 	if errors.Is(err, appstore.ErrNotFound) {
-		problem(w, http.StatusNotFound, "not_found", "sessao nao encontrada")
+		problem(w, http.StatusNotFound, "not_found", "recurso nao encontrado")
 		return
 	}
 	problem(w, http.StatusConflict, "operation_failed", err.Error())

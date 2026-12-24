@@ -20,6 +20,7 @@ Atualizado em 24/12/2026 (America/Sao_Paulo).
 - Foram adicionados Dockerfile, Compose com MySQL 8.4 e migração `utf8mb4`.
 - Testes automatizados cobrem criação de empresa/token, autenticação, revogação, rate limit e não vazamento de sessões entre empresas.
 - Em 24/12/2026 foram adicionados idempotência de envio por empresa, histórico de mensagens/recibos e consulta/reenvio manual de webhooks.
+- Em 24/12/2026 foram implementados endpoints multipart idempotentes para imagem, áudio, vídeo, documento e figurinha; falta homologação em aparelho real.
 
 ## Correção necessária para os botões
 
@@ -80,7 +81,7 @@ Depois da prova funcional inicial, ainda faltam principalmente:
 
 - backup e restauração do MySQL 8 (o esquema `utf8mb4` e as migrations iniciais já existem);
 - fila persistente de mensagens para processamento assíncrono (idempotência e histórico de estados já existem);
-- endpoints dos demais tipos de mídia e consultas de mensagem/consumo;
+- homologação em aparelho real dos tipos de mídia e consultas de consumo;
 - planos, cotas e auditoria (autenticação, isolamento multiempresa, tokens e rate limit já foram iniciados);
 - painel administrativo incorporado com `go:embed` e Tailwind compilado;
 - OpenAPI, exemplos de integração, Docker Compose e documentação de VPS;
