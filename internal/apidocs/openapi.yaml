@@ -1,0 +1,175 @@
+openapi: 3.1.0
+info:
+  title: BotuAPI SaaS
+  version: 1.0.0
+  description: API multiempresa para sessões e mensagens WhatsApp.
+servers:
+  - url: /
+security:
+  - bearerAuth: []
+tags:
+  - {name: Sistema}
+  - {name: Empresas}
+  - {name: Sessões}
+  - {name: Mensagens}
+  - {name: Webhooks}
+  - {name: Cobrança}
+paths:
+  /healthz:
+    get: {tags: [Sistema], security: [], summary: Processo saudável, responses: {'200': {$ref: '#/components/responses/OK'}}}
+  /readyz:
+    get: {tags: [Sistema], security: [], summary: Bancos disponíveis, responses: {'200': {$ref: '#/components/responses/OK'}, '503': {$ref: '#/components/responses/Problem'}}}
+  /api/v1/info:
+    get: {tags: [Sistema], summary: Informações do servidor, responses: {'200': {$ref: '#/components/responses/OK'}}}
+  /api/v1/company:
+    get: {tags: [Empresas], summary: Empresa autenticada, responses: {'200': {description: Empresa, content: {application/json: {schema: {$ref: '#/components/schemas/Company'}}}}, '401': {$ref: '#/components/responses/Problem'}}}
+  /api/v1/companies:
+    post:
+      tags: [Empresas]
+      summary: Criar empresa
+      description: Requer platform:admin.
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: {type: string, maxLength: 160}}}}}}
+      responses: {'201': {description: Criada, content: {application/json: {schema: {$ref: '#/components/schemas/Company'}}}}, '422': {$ref: '#/components/responses/Problem'}}
+  /api/v1/companies/{id}/tokens:
+    post:
+      tags: [Empresas]
+      summary: Emitir token
+      parameters: [{$ref: '#/components/parameters/CompanyID'}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateToken'}}}}
+      responses: {'201': {description: Token exibido uma vez, content: {application/json: {schema: {type: object, properties: {token: {type: string}, data: {$ref: '#/components/schemas/APIToken'}}}}}}, '422': {$ref: '#/components/responses/Problem'}}
+  /api/v1/companies/{id}/tokens/{token_id}:
+    delete:
+      tags: [Empresas]
+      summary: Revogar token
+      parameters: [{$ref: '#/components/parameters/CompanyID'}, {name: token_id, in: path, required: true, schema: {type: string}}]
+      responses: {'204': {description: Revogado}, '404': {$ref: '#/components/responses/Problem'}}
+  /api/v1/companies/{id}/subscription:
+    put:
+      tags: [Cobrança]
+      summary: Alterar plano
+      description: Requer platform:admin.
+      parameters: [{$ref: '#/components/parameters/CompanyID'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [plan_id], properties: {plan_id: {type: string, enum: [starter, professional, business]}}}}}}
+      responses: {'200': {description: Consumo e plano, content: {application/json: {schema: {$ref: '#/components/schemas/Usage'}}}}, '422': {$ref: '#/components/responses/Problem'}}
+  /api/v1/plans:
+    get: {tags: [Cobrança], summary: Listar planos, responses: {'200': {$ref: '#/components/responses/DataList'}}}
+  /api/v1/usage:
+    get: {tags: [Cobrança], summary: Consumo mensal, responses: {'200': {description: Consumo, content: {application/json: {schema: {$ref: '#/components/schemas/Usage'}}}}}}
+  /api/v1/audit:
+    get:
+      tags: [Empresas]
+      summary: Auditoria da empresa
+      parameters: [{$ref: '#/components/parameters/Limit'}]
+      responses: {'200': {$ref: '#/components/responses/DataList'}}
+  /api/v1/sessions:
+    get: {tags: [Sessões], summary: Listar sessões, responses: {'200': {$ref: '#/components/responses/DataList'}}}
+    post:
+      tags: [Sessões]
+      summary: Criar sessão
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: {type: string}, webhook_url: {type: string, format: uri}}}}}}
+      responses: {'201': {description: Criada, content: {application/json: {schema: {$ref: '#/components/schemas/Session'}}}}, '402': {$ref: '#/components/responses/Problem'}}
+  /api/v1/sessions/{id}:
+    get: {tags: [Sessões], summary: Consultar sessão, parameters: [{$ref: '#/components/parameters/SessionID'}], responses: {'200': {description: Sessão, content: {application/json: {schema: {$ref: '#/components/schemas/Session'}}}}, '404': {$ref: '#/components/responses/Problem'}}}
+    delete: {tags: [Sessões], summary: Excluir sessão, parameters: [{$ref: '#/components/parameters/SessionID'}, {name: confirm, in: query, required: true, schema: {type: boolean}}], responses: {'204': {description: Excluída}, '409': {$ref: '#/components/responses/Problem'}}}
+  /api/v1/sessions/{id}/qr:
+    get: {tags: [Sessões], summary: Obter QR, parameters: [{$ref: '#/components/parameters/SessionID'}], responses: {'200': {description: QR, content: {application/json: {schema: {$ref: '#/components/schemas/QR'}}}}, '409': {$ref: '#/components/responses/Problem'}}}
+  /api/v1/sessions/{id}/capabilities:
+    get: {tags: [Sessões], summary: Capacidades homologadas, parameters: [{$ref: '#/components/parameters/SessionID'}], responses: {'200': {$ref: '#/components/responses/OK'}}}
+  /api/v1/sessions/{id}/connect:
+    $ref: '#/components/pathItems/SessionAction'
+  /api/v1/sessions/{id}/reconnect:
+    $ref: '#/components/pathItems/SessionAction'
+  /api/v1/sessions/{id}/disconnect:
+    $ref: '#/components/pathItems/SessionAction'
+  /api/v1/sessions/{id}/logout:
+    $ref: '#/components/pathItems/SessionAction'
+  /api/v1/messages:
+    get:
+      tags: [Mensagens]
+      summary: Histórico de mensagens
+      parameters:
+        - {name: session_id, in: query, schema: {type: string}}
+        - {name: status, in: query, schema: {type: string, enum: [processing, accepted, delivered, read, failed]}}
+        - {name: before, in: query, schema: {type: string, format: date-time}}
+        - {$ref: '#/components/parameters/Limit'}
+      responses: {'200': {$ref: '#/components/responses/DataList'}}
+  /api/v1/messages/{id}:
+    get: {tags: [Mensagens], summary: Consultar mensagem, parameters: [{name: id, in: path, required: true, schema: {type: string}}], responses: {'200': {description: Mensagem, content: {application/json: {schema: {$ref: '#/components/schemas/Message'}}}}, '404': {$ref: '#/components/responses/Problem'}}}
+  /api/v1/messages/text:
+    $ref: '#/components/pathItems/TextSend'
+  /api/v1/messages/buttons:
+    $ref: '#/components/pathItems/JSONSend'
+  /api/v1/messages/url-buttons:
+    $ref: '#/components/pathItems/JSONSend'
+  /api/v1/messages/list:
+    $ref: '#/components/pathItems/JSONSend'
+  /api/v1/messages/image:
+    $ref: '#/components/pathItems/MediaSend'
+  /api/v1/messages/audio:
+    $ref: '#/components/pathItems/MediaSend'
+  /api/v1/messages/video:
+    $ref: '#/components/pathItems/MediaSend'
+  /api/v1/messages/document:
+    $ref: '#/components/pathItems/MediaSend'
+  /api/v1/messages/sticker:
+    $ref: '#/components/pathItems/MediaSend'
+  /api/v1/webhooks/deliveries:
+    get: {tags: [Webhooks], summary: Histórico de entregas, parameters: [{name: status, in: query, schema: {type: string, enum: [pending, processing, delivered, failed]}}, {$ref: '#/components/parameters/Limit'}], responses: {'200': {$ref: '#/components/responses/DataList'}}}
+  /api/v1/webhooks/deliveries/{event_id}/retry:
+    post: {tags: [Webhooks], summary: Reenfileirar webhook, parameters: [{name: event_id, in: path, required: true, schema: {type: string}}], responses: {'202': {description: Reenfileirado}, '404': {$ref: '#/components/responses/Problem'}}}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: BotuAPI token}
+  parameters:
+    CompanyID: {name: id, in: path, required: true, schema: {type: string}}
+    SessionID: {name: id, in: path, required: true, schema: {type: string}}
+    Limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+    IdempotencyKey: {name: Idempotency-Key, in: header, required: false, schema: {type: string, minLength: 8, maxLength: 191}}
+  responses:
+    OK: {description: Sucesso, content: {application/json: {schema: {type: object}}}}
+    DataList: {description: Lista, content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: array, items: {type: object}}}}}}}
+    Problem: {description: Erro, content: {application/json: {schema: {$ref: '#/components/schemas/Problem'}}}}
+  pathItems:
+    SessionAction:
+      post:
+        tags: [Sessões]
+        summary: Executar ação na sessão
+        parameters: [{$ref: '#/components/parameters/SessionID'}]
+        responses: {'200': {description: Sessão, content: {application/json: {schema: {$ref: '#/components/schemas/Session'}}}}, '409': {$ref: '#/components/responses/Problem'}}
+    TextSend:
+      post:
+        tags: [Mensagens]
+        summary: Enviar texto
+        parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+        requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TextRequest'}}}}
+        responses: {'200': {description: Aceita, headers: {Idempotency-Key: {schema: {type: string}}, X-Idempotent-Replay: {schema: {type: string}}}, content: {application/json: {schema: {$ref: '#/components/schemas/SendResult'}}}}, '402': {$ref: '#/components/responses/Problem'}, '409': {$ref: '#/components/responses/Problem'}}
+    JSONSend:
+      post:
+        tags: [Mensagens]
+        summary: Enviar mensagem interativa
+        parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+        requestBody: {required: true, content: {application/json: {schema: {type: object, required: [session_id, to], properties: {session_id: {type: string}, to: {type: string}}}}}}
+        responses: {'200': {description: Aceita, content: {application/json: {schema: {$ref: '#/components/schemas/SendResult'}}}}, '409': {$ref: '#/components/responses/Problem'}}
+    MediaSend:
+      post:
+        tags: [Mensagens]
+        summary: Enviar mídia
+        parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+        requestBody:
+          required: true
+          content:
+            multipart/form-data:
+              schema: {type: object, required: [session_id, to, file], properties: {session_id: {type: string}, to: {type: string}, file: {type: string, format: binary}, caption: {type: string}, ptt: {type: boolean}}}
+        responses: {'200': {description: Aceita, content: {application/json: {schema: {$ref: '#/components/schemas/SendResult'}}}}, '413': {$ref: '#/components/responses/Problem'}}
+  schemas:
+    Problem: {type: object, required: [error], properties: {error: {type: object, required: [code, detail], properties: {code: {type: string}, detail: {type: string}}}}}
+    Company: {type: object, required: [id, name, status], properties: {id: {type: string}, name: {type: string}, status: {type: string}, created_at: {type: string, format: date-time}, updated_at: {type: string, format: date-time}}}
+    APIToken: {type: object, properties: {id: {type: string}, company_id: {type: string}, name: {type: string}, scopes: {type: array, items: {type: string}}, rate_limit_per_minute: {type: integer}}}
+    CreateToken: {type: object, required: [name, scopes], properties: {name: {type: string}, scopes: {type: array, items: {type: string}}, rate_limit_per_minute: {type: integer, minimum: 1, maximum: 10000}}}
+    Session: {type: object, properties: {id: {type: string}, company_id: {type: string}, name: {type: string}, state: {type: string}, webhook_url: {type: string}, created_at: {type: string, format: date-time}, updated_at: {type: string, format: date-time}}}
+    QR: {type: object, properties: {code: {type: string}, png_base64: {type: string, contentEncoding: base64}, expires_at: {type: string, format: date-time}}}
+    TextRequest: {type: object, required: [session_id, to, text], properties: {session_id: {type: string}, to: {type: string, pattern: '^[1-9][0-9]{7,14}$'}, text: {type: string}}}
+    SendResult: {type: object, properties: {request_id: {type: string}, id: {type: string}, timestamp: {type: string, format: date-time}, state: {type: string}}}
+    Message: {type: object, properties: {id: {type: string}, session_id: {type: string}, message_type: {type: string}, to: {type: string}, provider_message_id: {type: string}, status: {type: string}, created_at: {type: string, format: date-time}, delivered_at: {type: string, format: date-time}, read_at: {type: string, format: date-time}}}
+    Plan: {type: object, properties: {id: {type: string}, name: {type: string}, max_sessions: {type: integer}, messages_per_month: {type: integer}, media_bytes_per_month: {type: integer}}}
+    Usage: {type: object, properties: {company_id: {type: string}, period_start: {type: string, format: date-time}, period_end: {type: string, format: date-time}, message_count: {type: integer}, media_bytes: {type: integer}, plan: {$ref: '#/components/schemas/Plan'}}}

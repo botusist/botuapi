@@ -1,6 +1,7 @@
 .git
 .env
 bin
+node_modules
 data
 qr.png
 *.db

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>BotuAPI Admin</title><link rel="stylesheet" href="/admin/styles.css">
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100">
+  <div id="login" class="fixed inset-0 z-50 grid place-items-center bg-slate-950 p-6">
+    <form id="login-form" class="card w-full max-w-md space-y-4">
+      <div><p class="text-sm font-semibold text-brand-500">BOTUAPI</p><h1 class="text-2xl font-bold">Painel administrativo</h1><p class="mt-1 text-sm text-slate-400">O token fica somente nesta sessão do navegador.</p></div>
+      <label class="block text-sm">Token de API<input id="token" class="input mt-2" type="password" autocomplete="off" required minlength="32"></label>
+      <button class="btn-primary w-full" type="submit">Entrar</button><p id="login-error" class="text-sm text-rose-400"></p>
+    </form>
+  </div>
+  <header class="sticky top-0 z-20 border-b border-slate-800 bg-slate-950/90 backdrop-blur">
+    <div class="mx-auto flex max-w-7xl items-center justify-between px-5 py-4"><div><span class="font-black text-brand-500">BOTUAPI</span><span class="ml-3 text-sm text-slate-400" id="company-name"></span></div><div class="flex gap-2"><a class="btn-secondary" href="/openapi.yaml" target="_blank">OpenAPI</a><button id="refresh" class="btn-secondary">Atualizar</button><button id="logout" class="btn-secondary">Sair</button></div></div>
+  </header>
+  <main class="mx-auto max-w-7xl space-y-6 p-5">
+    <div id="notice" class="hidden rounded-lg border px-4 py-3 text-sm"></div>
+    <section class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="card"><p class="text-sm text-slate-400">Plano</p><p id="plan" class="mt-2 text-2xl font-bold">—</p></div>
+      <div class="card"><p class="text-sm text-slate-400">Mensagens no mês</p><p id="messages-usage" class="mt-2 text-2xl font-bold">—</p></div>
+      <div class="card"><p class="text-sm text-slate-400">Mídia no mês</p><p id="media-usage" class="mt-2 text-2xl font-bold">—</p></div>
+      <div class="card"><p class="text-sm text-slate-400">Sessões</p><p id="sessions-count" class="mt-2 text-2xl font-bold">—</p></div>
+    </section>
+    <section class="card"><div class="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 class="text-lg font-bold">Sessões</h2><p class="text-sm text-slate-400">Conexões WhatsApp isoladas por empresa</p></div><form id="session-form" class="flex gap-2"><input name="name" class="input" placeholder="Nome da sessão" required><button class="btn-primary">Criar</button></form></div><div class="overflow-x-auto"><table class="w-full text-left text-sm"><thead class="text-slate-400"><tr><th class="p-2">Nome</th><th class="p-2">Estado</th><th class="p-2">Atualizada</th><th class="p-2">Ações</th></tr></thead><tbody id="sessions"></tbody></table></div></section>
+    <div class="grid gap-6 lg:grid-cols-2"><section class="card"><h2 class="mb-4 text-lg font-bold">Mensagens recentes</h2><div id="messages" class="space-y-2"></div></section><section class="card"><h2 class="mb-4 text-lg font-bold">Webhooks</h2><div id="webhooks" class="space-y-2"></div></section></div>
+    <div class="grid gap-6 lg:grid-cols-2"><section class="card"><h2 class="mb-4 text-lg font-bold">Auditoria</h2><div id="audit" class="space-y-2"></div></section><section class="card"><h2 class="text-lg font-bold">Novo token</h2><p class="mb-4 text-sm text-slate-400">O segredo será exibido apenas uma vez.</p><form id="token-form" class="space-y-3"><input name="name" class="input" placeholder="Nome do token" required><input name="scopes" class="input" value="sessions:read,sessions:write,messages:send,messages:read,billing:read" required><input name="rate" class="input" type="number" value="120" min="1" max="10000"><button class="btn-primary">Emitir token</button></form><pre id="new-token" class="mt-4 hidden overflow-auto rounded-lg bg-slate-950 p-3 text-xs text-brand-500"></pre></section></div>
+  </main>
+  <dialog id="qr-dialog" class="m-auto rounded-2xl bg-white p-5 text-slate-900 backdrop:bg-black/70"><img id="qr-image" class="h-80 w-80" alt="QR Code"><button id="qr-close" class="btn-secondary mt-3 w-full">Fechar</button></dialog>
+  <script src="/admin/app.js" defer></script>
+</body></html>

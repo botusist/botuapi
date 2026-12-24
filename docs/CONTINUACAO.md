@@ -22,6 +22,7 @@ Atualizado em 24/12/2026 (America/Sao_Paulo).
 - Em 24/12/2026 foram adicionados idempotência de envio por empresa, histórico de mensagens/recibos e consulta/reenvio manual de webhooks.
 - Em 24/12/2026 foram implementados endpoints multipart idempotentes para imagem, áudio, vídeo, documento e figurinha; falta homologação em aparelho real.
 - Em 24/12/2026 foram implementados planos, assinatura por empresa, cotas mensais atômicas, limite de sessões, consulta de consumo e auditoria persistente.
+- Em 24/12/2026 foram adicionados painel administrativo incorporado, Tailwind compilado localmente e contrato OpenAPI 3.1 validado no CI.
 
 ## Correção necessária para os botões
 
@@ -83,8 +84,7 @@ Depois da prova funcional inicial, ainda faltam principalmente:
 - backup e restauração do MySQL 8 (o esquema `utf8mb4` e as migrations iniciais já existem);
 - fila persistente de mensagens para processamento assíncrono (idempotência e histórico de estados já existem);
 - homologação em aparelho real dos tipos de mídia e consultas de consumo;
-- painel administrativo incorporado com `go:embed` e Tailwind compilado;
-- OpenAPI, exemplos de integração, Docker Compose e documentação de VPS;
+- exemplos de integração e documentação operacional de VPS;
 - testes de isolamento, concorrência e recuperação.
 
 O pedido original contém uma seção posterior que menciona PostgreSQL, mas o requisito anterior é explícito: **não utilizar PostgreSQL** e usar MySQL em toda a solução. Continuar com MySQL, salvo nova orientação do usuário.

@@ -26,6 +26,18 @@ go run ./cmd/botuapi
 
 O endereço padrão é `:8899`. `GET /healthz` e `GET /readyz` não exigem autenticação; as demais rotas exigem `Authorization: Bearer TOKEN`.
 
+## Painel e contrato da API
+
+O painel administrativo incorporado está em `http://127.0.0.1:8899/admin/`. Ele usa os mesmos endpoints e escopos da API; o token informado fica somente em `sessionStorage` e é removido ao fechar a sessão do navegador. Os arquivos HTML, JavaScript e CSS são incluídos no binário com `go:embed`, sem dependências externas em runtime.
+
+O contrato OpenAPI 3.1 está disponível sem autenticação em `GET /openapi.yaml`. Para recompilar o Tailwind e validar o contrato durante o desenvolvimento, use Node.js 22:
+
+```sh
+npm ci
+npm run build:css
+npm run lint:openapi
+```
+
 ## Executar a pilha SaaS com MySQL
 
 Copie `.env.example` para `.env`, troque todas as senhas e segredos e execute:
@@ -68,7 +80,7 @@ Toda mutação autenticada gera uma entrada de auditoria com empresa, token, mé
 
 ## Idempotência e histórico
 
-Os quatro endpoints de envio aceitam `Idempotency-Key`. A chave é única por empresa e vinculada ao hash do payload. Uma repetição idêntica retorna a resposta persistida com `X-Idempotent-Replay: true`; a mesma chave com outro conteúdo retorna HTTP 409. Quando o cabeçalho não é enviado, a API gera uma chave e a devolve na resposta.
+Todos os endpoints de envio aceitam `Idempotency-Key`. A chave é única por empresa e vinculada ao hash do payload. Uma repetição idêntica retorna a resposta persistida com `X-Idempotent-Replay: true`; a mesma chave com outro conteúdo retorna HTTP 409. Quando o cabeçalho não é enviado, a API gera uma chave e a devolve na resposta.
 
 ```sh
 curl -X POST http://127.0.0.1:8899/api/v1/messages/text \
@@ -158,4 +170,4 @@ Para concluir a etapa 1 ainda são necessários um número autorizado e aparelho
 
 ## Limites desta entrega
 
-Ainda não foram implementados painel, OpenAPI completo ou adaptador Automa. A mídia ainda requer homologação em aparelho real. O rate limit atual é por instância; uma implantação horizontal deverá movê-lo para armazenamento compartilhado.
+Ainda não foram implementados adaptador Automa, backup/restauração automatizados nem fila assíncrona de saída. A mídia ainda requer homologação em aparelho real. O rate limit atual é por instância; uma implantação horizontal deverá movê-lo para armazenamento compartilhado.

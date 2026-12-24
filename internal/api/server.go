@@ -16,6 +16,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/botuapi/server/internal/admin"
+	"github.com/botuapi/server/internal/apidocs"
 	"github.com/botuapi/server/internal/session"
 	appstore "github.com/botuapi/server/internal/store"
 )
@@ -33,6 +35,9 @@ type Server struct {
 func New(manager *session.Manager, appDB, credentialDB *sql.DB, store *appstore.Store, logger *slog.Logger) http.Handler {
 	server := &Server{manager: manager, appDB: appDB, credentialDB: credentialDB, store: store, logger: logger, limiter: newTokenLimiter(), startedAt: time.Now().UTC()}
 	mux := http.NewServeMux()
+	mux.Handle("/admin", admin.Handler())
+	mux.Handle("/admin/", admin.Handler())
+	mux.Handle("GET /openapi.yaml", apidocs.Handler())
 	mux.HandleFunc("GET /healthz", server.health)
 	mux.HandleFunc("GET /readyz", server.ready)
 	mux.HandleFunc("GET /api/v1/info", server.info)
@@ -305,7 +310,7 @@ func (s *Server) sendList(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || r.URL.Path == "/openapi.yaml" || r.URL.Path == "/admin" || strings.HasPrefix(r.URL.Path, "/admin/") {
 			next.ServeHTTP(w, r)
 			return
 		}
