@@ -1,0 +1,85 @@
+name: botuapi
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+    command: ["mysqld", "--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks:
+      - database
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    logging: *default-logging
+
+  botuapi:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    expose:
+      - "8899"
+    environment:
+      BOTUAPI_LISTEN_ADDR: ":8899"
+      BOTUAPI_API_TOKEN: ${BOTUAPI_API_TOKEN}
+      BOTUAPI_WEBHOOK_SECRET: ${BOTUAPI_WEBHOOK_SECRET}
+      BOTUAPI_STORE_DSN: file:/var/lib/botuapi/whatsmeow.db?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)
+      BOTUAPI_APP_DRIVER: mysql
+      BOTUAPI_APP_DSN: ${MYSQL_USER}:${MYSQL_PASSWORD}@tcp(mysql:3306)/${MYSQL_DATABASE}?parseTime=true&charset=utf8mb4&collation=utf8mb4_unicode_ci
+      BOTUAPI_PUBLIC_BASE_URL: https://${BOTUAPI_DOMAIN}
+      BOTUAPI_LOG_LEVEL: ${BOTUAPI_LOG_LEVEL:-info}
+    volumes:
+      - botuapi-data:/var/lib/botuapi
+    networks:
+      - database
+      - web
+    logging: *default-logging
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - botuapi
+    environment:
+      BOTUAPI_DOMAIN: ${BOTUAPI_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - web
+    logging: *default-logging
+
+networks:
+  database:
+    internal: true
+  web:
+
+volumes:
+  mysql-data:
+  botuapi-data:
+  caddy-data:
+  caddy-config:

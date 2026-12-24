@@ -60,6 +60,36 @@ O token de `BOTUAPI_API_TOKEN` é cadastrado apenas pelo SHA-256 como token boot
 
 No Laragon com MySQL 8.4 e usuário root local sem senha, o DSN de desenvolvimento é `root:@tcp(127.0.0.1:3306)/botuapi?parseTime=true&charset=utf8mb4&collation=utf8mb4_unicode_ci`. Use credenciais exclusivas e senha forte fora do ambiente local.
 
+## Instalação automática no Ubuntu 24.04
+
+Em um servidor Ubuntu 24.04 LTS novo, aponte previamente um registro DNS `A` ou `AAAA` para o servidor e execute como usuário com `sudo`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/botusist/botuapi/main/scripts/install-ubuntu.sh | sudo bash
+```
+
+O instalador solicita o domínio e um e-mail para o certificado, instala o Docker pelo repositório oficial, gera segredos aleatórios e inicia MySQL 8.4, BotuAPI e Caddy. Somente as portas `80` e `443` são publicadas; o Caddy obtém e renova o SSL automaticamente. As credenciais ficam em `/opt/botuapi/.env` com permissão `600`.
+
+Depois da instalação, use:
+
+```sh
+sudo botuapi-ctl status
+sudo botuapi-ctl health
+sudo botuapi-ctl credentials
+sudo botuapi-ctl logs
+sudo botuapi-ctl backup
+sudo botuapi-ctl update
+```
+
+Para automação sem perguntas, passe as variáveis ao `sudo`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/botusist/botuapi/main/scripts/install-ubuntu.sh | \
+  sudo BOTUAPI_DOMAIN=api.empresa.com ACME_EMAIL=admin@empresa.com bash
+```
+
+O certificado público exige que o domínio resolva para o servidor e que as portas `80/443` estejam liberadas no provedor da VPS.
+
 ## Empresas e tokens
 
 O token bootstrap pode criar uma empresa:

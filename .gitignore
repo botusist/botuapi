@@ -5,6 +5,7 @@
 /qr.png
 /*.exe
 /.env
+/ACESSO.txt
 *.db
 *.db-shm
 *.db-wal

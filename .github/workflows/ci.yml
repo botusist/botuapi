@@ -40,8 +40,10 @@ jobs:
       - run: npm run build:css
       - run: git diff --exit-code -- internal/site/dist/assets/styles.css
       - run: npm run lint:openapi
-      - run: sh -n scripts/*.sh
+      - run: sh -n scripts/backup.sh scripts/build.sh scripts/restore.sh
+      - run: bash -n scripts/install-ubuntu.sh scripts/botuapi-ctl.sh
       - run: docker compose --env-file .env.example config --quiet
+      - run: docker compose --env-file deploy/.env.production.example -f deploy/compose.production.yaml config --quiet
       - run: go test ./...
       - run: go vet ./...
       - run: CGO_ENABLED=0 go build -trimpath ./cmd/botuapi

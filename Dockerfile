@@ -1,9 +1,11 @@
 FROM golang:1.27.5-alpine AS build
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /out/botuapi ./cmd/botuapi
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/botuapi ./cmd/botuapi
 
 FROM alpine:3.23
 RUN addgroup -S botuapi && adduser -S -G botuapi -h /var/lib/botuapi botuapi
