@@ -164,10 +164,28 @@ sudo install -m 0644 deploy/botuapi.service /etc/systemd/system/
 
 No arquivo `/etc/botuapi/botuapi.env`, use `BOTUAPI_STORE_DSN=file:/var/lib/botuapi/whatsmeow.db?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)`. Depois execute `systemctl daemon-reload && systemctl enable --now botuapi`.
 
+## Backup e restauração
+
+Na implantação com Docker Compose, o backup inclui um dump transacional do MySQL e uma cópia consistente do volume que guarda as credenciais SQLite do WhatsApp. A API é interrompida apenas durante o snapshot das credenciais e reiniciada mesmo se o processo falhar.
+
+```sh
+chmod +x scripts/backup.sh scripts/restore.sh
+./scripts/backup.sh
+```
+
+Cada diretório em `backups/` contém `mysql.sql.gz`, `credentials.tar.gz` e `SHA256SUMS`. Copie esse diretório para armazenamento externo criptografado e aplique sua política de retenção. Para restaurar, mantenha o MySQL saudável e execute deliberadamente:
+
+```sh
+./scripts/restore.sh backups/botuapi-AAAAMMDDTHHMMSSZ --confirm
+curl http://127.0.0.1:8899/readyz
+```
+
+A restauração valida todos os checksums antes de parar a API e substituir os dados. Ela é destrutiva para o banco e o volume atuais; faça primeiro um novo backup quando eles ainda forem necessários.
+
 ## Homologação necessária
 
 Para concluir a etapa 1 ainda são necessários um número autorizado e aparelhos destinatários. Registre para cada teste: data, modelo, sistema/versão, versão do WhatsApp, tipo (`quick_reply`, `cta_url` ou lista), exibição, clique, ID recebido e recibos. Não use números ou destinatários sem autorização e não trate envio aceito como prova de renderização.
 
 ## Limites desta entrega
 
-Ainda não foram implementados adaptador Automa, backup/restauração automatizados nem fila assíncrona de saída. A mídia ainda requer homologação em aparelho real. O rate limit atual é por instância; uma implantação horizontal deverá movê-lo para armazenamento compartilhado.
+Ainda não foram implementados adaptador Automa nem fila assíncrona de saída. A mídia ainda requer homologação em aparelho real. O rate limit atual é por instância; uma implantação horizontal deverá movê-lo para armazenamento compartilhado. Os scripts de backup e restauração estão disponíveis, mas o agendamento e a retenção externa dependem do ambiente de implantação.

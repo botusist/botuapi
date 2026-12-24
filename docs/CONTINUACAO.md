@@ -23,6 +23,7 @@ Atualizado em 24/12/2026 (America/Sao_Paulo).
 - Em 24/12/2026 foram implementados endpoints multipart idempotentes para imagem, áudio, vídeo, documento e figurinha; falta homologação em aparelho real.
 - Em 24/12/2026 foram implementados planos, assinatura por empresa, cotas mensais atômicas, limite de sessões, consulta de consumo e auditoria persistente.
 - Em 24/12/2026 foram adicionados painel administrativo incorporado, Tailwind compilado localmente e contrato OpenAPI 3.1 validado no CI.
+- Em 24/12/2026 foram adicionados backup e restauração consistentes do MySQL e do volume de credenciais, com checksum e confirmação explícita.
 
 ## Correção necessária para os botões
 
@@ -81,7 +82,6 @@ Invoke-RestMethod -Method Post -Uri $url -Headers $headers `
 
 Depois da prova funcional inicial, ainda faltam principalmente:
 
-- backup e restauração do MySQL 8 (o esquema `utf8mb4` e as migrations iniciais já existem);
 - fila persistente de mensagens para processamento assíncrono (idempotência e histórico de estados já existem);
 - homologação em aparelho real dos tipos de mídia e consultas de consumo;
 - exemplos de integração e documentação operacional de VPS;

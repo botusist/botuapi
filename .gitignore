@@ -1,4 +1,5 @@
 /bin/
+/backups/
 /node_modules/
 /data/
 /qr.png
