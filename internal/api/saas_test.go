@@ -63,6 +63,18 @@ func TestSaaSCompanyTokenAndRateLimitFlow(t *testing.T) {
 			t.Fatalf("attempt %d returned %d, want %d: %s", attempt+1, response.Code, want, response.Body.String())
 		}
 	}
+	response = performRequest(t, handler, http.MethodGet, "/api/v1/plans", bootstrap, "")
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte("professional")) {
+		t.Fatalf("plans returned %d: %s", response.Code, response.Body.String())
+	}
+	response = performRequest(t, handler, http.MethodGet, "/api/v1/usage", bootstrap, "")
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte("business")) {
+		t.Fatalf("usage returned %d: %s", response.Code, response.Body.String())
+	}
+	response = performRequest(t, handler, http.MethodGet, "/api/v1/audit", bootstrap, "")
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte("/api/v1/companies")) {
+		t.Fatalf("audit returned %d: %s", response.Code, response.Body.String())
+	}
 }
 
 func TestIdempotentReplayHistoryAndWebhookRetry(t *testing.T) {

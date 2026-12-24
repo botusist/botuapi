@@ -36,7 +36,7 @@ docker compose ps
 curl http://127.0.0.1:8899/readyz
 ```
 
-O token de `BOTUAPI_API_TOKEN` é cadastrado apenas pelo SHA-256 como token bootstrap da empresa principal. Tokens adicionais são exibidos uma única vez na criação e podem receber os escopos `sessions:read`, `sessions:write`, `messages:send`, `messages:read`, `webhooks:read`, `webhooks:write` e `tokens:write`.
+O token de `BOTUAPI_API_TOKEN` é cadastrado apenas pelo SHA-256 como token bootstrap da empresa principal. Tokens adicionais são exibidos uma única vez na criação e podem receber os escopos `sessions:read`, `sessions:write`, `messages:send`, `messages:read`, `webhooks:read`, `webhooks:write`, `billing:read`, `audit:read` e `tokens:write`.
 
 ## Empresas e tokens
 
@@ -57,6 +57,14 @@ curl -X POST http://127.0.0.1:8899/api/v1/companies/EMPRESA/tokens \
 ```
 
 Sessões são gravadas com `company_id`; listagem, consulta, QR, ações e envios verificam a empresa autenticada sem revelar a existência de recursos de outra empresa. A revogação de token é imediata pelo endpoint `DELETE /api/v1/companies/{empresa}/tokens/{token}`.
+
+## Planos, cotas e auditoria
+
+Novas empresas iniciam no plano `starter`; a empresa bootstrap usa `business`. O catálogo está em `GET /api/v1/plans` e o consumo mensal da empresa autenticada em `GET /api/v1/usage`. O token de plataforma altera uma assinatura com `PUT /api/v1/companies/{id}/subscription` e corpo `{"plan_id":"professional"}`.
+
+As cotas são reservadas atomicamente antes do envio e cobrem quantidade de mensagens, bytes de mídia e sessões simultâneas. Um envio que falha antes de ser aceito devolve a reserva. Excesso de cota retorna HTTP 402 com `quota_exceeded`.
+
+Toda mutação autenticada gera uma entrada de auditoria com empresa, token, método, rota, status, origem e user-agent, sem corpo da requisição ou segredo. Consulte `GET /api/v1/audit?limit=50`.
 
 ## Idempotência e histórico
 
@@ -150,4 +158,4 @@ Para concluir a etapa 1 ainda são necessários um número autorizado e aparelho
 
 ## Limites desta entrega
 
-Ainda não foram implementados planos/cotas, auditoria completa, painel, OpenAPI completo ou adaptador Automa. A mídia ainda requer homologação em aparelho real. O rate limit atual é por instância; uma implantação horizontal deverá movê-lo para armazenamento compartilhado.
+Ainda não foram implementados painel, OpenAPI completo ou adaptador Automa. A mídia ainda requer homologação em aparelho real. O rate limit atual é por instância; uma implantação horizontal deverá movê-lo para armazenamento compartilhado.

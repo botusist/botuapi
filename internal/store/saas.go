@@ -108,6 +108,30 @@ func (s *Store) migrateMySQL(ctx context.Context) error {
 			CONSTRAINT botuapi_message_company_fk FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE,
 			CONSTRAINT botuapi_message_session_fk FOREIGN KEY(session_id) REFERENCES botuapi_session(id) ON DELETE CASCADE
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+		`CREATE TABLE IF NOT EXISTS botuapi_plan (
+			id VARCHAR(40) PRIMARY KEY, name VARCHAR(120) NOT NULL, max_sessions INT NOT NULL,
+			messages_per_month BIGINT NOT NULL, media_bytes_per_month BIGINT NOT NULL,
+			created_at BIGINT NOT NULL
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+		`CREATE TABLE IF NOT EXISTS botuapi_subscription (
+			company_id VARCHAR(40) PRIMARY KEY, plan_id VARCHAR(40) NOT NULL, status VARCHAR(24) NOT NULL,
+			current_period_start BIGINT NOT NULL, current_period_end BIGINT NOT NULL, updated_at BIGINT NOT NULL,
+			CONSTRAINT botuapi_subscription_company_fk FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE,
+			CONSTRAINT botuapi_subscription_plan_fk FOREIGN KEY(plan_id) REFERENCES botuapi_plan(id)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+		`CREATE TABLE IF NOT EXISTS botuapi_usage (
+			company_id VARCHAR(40) NOT NULL, period_start BIGINT NOT NULL,
+			message_count BIGINT NOT NULL DEFAULT 0, media_bytes BIGINT NOT NULL DEFAULT 0,
+			updated_at BIGINT NOT NULL, PRIMARY KEY(company_id, period_start),
+			CONSTRAINT botuapi_usage_company_fk FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+		`CREATE TABLE IF NOT EXISTS botuapi_audit_log (
+			id VARCHAR(40) PRIMARY KEY, company_id VARCHAR(40) NOT NULL, token_id VARCHAR(40) NOT NULL,
+			action VARCHAR(80) NOT NULL, resource VARCHAR(255) NOT NULL, status_code INT NOT NULL,
+			remote_addr VARCHAR(255) NOT NULL, user_agent VARCHAR(500) NOT NULL, created_at BIGINT NOT NULL,
+			INDEX botuapi_audit_company_created_idx(company_id, created_at DESC),
+			CONSTRAINT botuapi_audit_company_fk FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 	}
 	for _, statement := range statements {
 		if _, err := s.DB.ExecContext(ctx, statement); err != nil {
@@ -120,6 +144,9 @@ func (s *Store) migrateMySQL(ctx context.Context) error {
 		DefaultCompanyID, "Empresa principal", now, now); err != nil {
 		return fmt.Errorf("seed default company: %w", err)
 	}
+	if err := s.seedPlansAndDefaultSubscription(ctx); err != nil {
+		return err
+	}
 	_, err := s.DB.ExecContext(ctx, `UPDATE botuapi_webhook_delivery SET status = 'pending' WHERE status = 'processing'`)
 	return err
 }
@@ -128,7 +155,14 @@ func (s *Store) CreateCompany(ctx context.Context, company Company) error {
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO botuapi_company(id, name, status, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?)`, company.ID, company.Name, company.Status,
 		company.CreatedAt.UTC().UnixMilli(), company.UpdatedAt.UTC().UnixMilli())
-	return err
+	if err != nil {
+		return err
+	}
+	if err := s.ensureSubscription(ctx, company.ID, "starter", company.CreatedAt); err != nil {
+		_, _ = s.DB.ExecContext(context.Background(), `DELETE FROM botuapi_company WHERE id = ?`, company.ID)
+		return err
+	}
+	return nil
 }
 
 func (s *Store) GetCompany(ctx context.Context, id string) (Company, error) {

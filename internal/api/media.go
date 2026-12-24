@@ -82,7 +82,7 @@ func (s *Server) sendMedia(w http.ResponseWriter, r *http.Request, mediaType str
 	fileHash := sha256.Sum256(data)
 	payload := mediaIdempotencyPayload{SessionID: sessionID, To: to, MIMEType: mimeType, FileName: fileName,
 		Caption: media.Caption, PTT: ptt, FileSHA256: hex.EncodeToString(fileHash[:]), FileSize: len(data)}
-	s.sendIdempotent(w, r, mediaType, sessionID, to, payload, func() (session.SendResult, error) {
+	s.sendIdempotent(w, r, mediaType, sessionID, to, int64(len(data)), payload, func() (session.SendResult, error) {
 		return s.manager.SendMedia(r.Context(), sessionID, to, media)
 	})
 }

@@ -83,4 +83,21 @@ func TestMySQLSaaSMigrationsAndLifecycle(t *testing.T) {
 	if _, err := store.ClaimWebhookDelivery(ctx, now.Add(3*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.CheckSessionQuota(ctx, company.ID); err == nil {
+		t.Fatal("starter plan allowed a second session")
+	}
+	if err := store.ReserveUsage(ctx, company.ID, 128, now); err != nil {
+		t.Fatal(err)
+	}
+	usage, err := store.GetUsage(ctx, company.ID, now)
+	if err != nil || usage.MessageCount != 1 || usage.MediaBytes != 128 {
+		t.Fatalf("MySQL usage failed: %+v, %v", usage, err)
+	}
+	if err := store.SaveAudit(ctx, AuditEntry{ID: "aud_ci_" + suffix, CompanyID: company.ID, TokenID: token.ID, Action: "POST", Resource: "/ci", StatusCode: 201, CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	audit, err := store.ListAudit(ctx, company.ID, 10)
+	if err != nil || len(audit) != 1 {
+		t.Fatalf("MySQL audit failed: %+v, %v", audit, err)
+	}
 }

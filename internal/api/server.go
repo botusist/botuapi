@@ -40,6 +40,10 @@ func New(manager *session.Manager, appDB, credentialDB *sql.DB, store *appstore.
 	mux.HandleFunc("POST /api/v1/companies", server.createCompany)
 	mux.HandleFunc("POST /api/v1/companies/{id}/tokens", server.createAPIToken)
 	mux.HandleFunc("DELETE /api/v1/companies/{id}/tokens/{token_id}", server.revokeAPIToken)
+	mux.HandleFunc("GET /api/v1/plans", server.listPlans)
+	mux.HandleFunc("GET /api/v1/usage", server.getUsage)
+	mux.HandleFunc("PUT /api/v1/companies/{id}/subscription", server.updateSubscription)
+	mux.HandleFunc("GET /api/v1/audit", server.listAudit)
 	mux.HandleFunc("POST /api/v1/sessions", server.createSession)
 	mux.HandleFunc("GET /api/v1/sessions", server.listSessions)
 	mux.HandleFunc("GET /api/v1/sessions/{id}", server.getSession)
@@ -63,7 +67,7 @@ func New(manager *session.Manager, appDB, credentialDB *sql.DB, store *appstore.
 	mux.HandleFunc("GET /api/v1/messages/{id}", server.getMessage)
 	mux.HandleFunc("GET /api/v1/webhooks/deliveries", server.listWebhookDeliveries)
 	mux.HandleFunc("POST /api/v1/webhooks/deliveries/{event_id}/retry", server.retryWebhookDelivery)
-	return server.recover(server.accessLog(server.authenticate(mux)))
+	return server.recover(server.accessLog(server.authenticate(server.audit(mux))))
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
@@ -116,6 +120,10 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	}
 	item, err := s.manager.Create(r.Context(), principalFrom(r.Context()).CompanyID, request.Name, request.WebhookURL)
 	if err != nil {
+		if errors.Is(err, appstore.ErrQuotaExceeded) {
+			s.handleError(w, err)
+			return
+		}
 		problem(w, http.StatusUnprocessableEntity, "invalid_session", err.Error())
 		return
 	}
@@ -254,7 +262,7 @@ func (s *Server) sendText(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSession(w, r, "messages:send", v.SessionID) {
 		return
 	}
-	s.sendIdempotent(w, r, "text", v.SessionID, v.To, v, func() (session.SendResult, error) {
+	s.sendIdempotent(w, r, "text", v.SessionID, v.To, 0, v, func() (session.SendResult, error) {
 		return s.manager.SendText(r.Context(), v.SessionID, v.To, v.Text)
 	})
 }
@@ -266,7 +274,7 @@ func (s *Server) sendButtons(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSession(w, r, "messages:send", v.SessionID) {
 		return
 	}
-	s.sendIdempotent(w, r, "buttons", v.SessionID, v.To, v, func() (session.SendResult, error) {
+	s.sendIdempotent(w, r, "buttons", v.SessionID, v.To, 0, v, func() (session.SendResult, error) {
 		return s.manager.SendButtons(r.Context(), v.SessionID, v.To, v.Text, v.Footer, v.Buttons)
 	})
 }
@@ -278,7 +286,7 @@ func (s *Server) sendURLButtons(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSession(w, r, "messages:send", v.SessionID) {
 		return
 	}
-	s.sendIdempotent(w, r, "url_buttons", v.SessionID, v.To, v, func() (session.SendResult, error) {
+	s.sendIdempotent(w, r, "url_buttons", v.SessionID, v.To, 0, v, func() (session.SendResult, error) {
 		return s.manager.SendURLButtons(r.Context(), v.SessionID, v.To, v.Text, v.Footer, v.Buttons)
 	})
 }
@@ -290,7 +298,7 @@ func (s *Server) sendList(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSession(w, r, "messages:send", v.SessionID) {
 		return
 	}
-	s.sendIdempotent(w, r, "list", v.SessionID, v.To, v, func() (session.SendResult, error) {
+	s.sendIdempotent(w, r, "list", v.SessionID, v.To, 0, v, func() (session.SendResult, error) {
 		return s.manager.SendList(r.Context(), v.SessionID, v.To, v.Title, v.Text, v.ButtonText, v.Footer, v.Sections)
 	})
 }
@@ -372,6 +380,10 @@ func decode(w http.ResponseWriter, r *http.Request, destination any) bool {
 }
 
 func (s *Server) handleError(w http.ResponseWriter, err error) {
+	if errors.Is(err, appstore.ErrQuotaExceeded) {
+		problem(w, http.StatusPaymentRequired, "quota_exceeded", "cota do plano excedida")
+		return
+	}
 	if errors.Is(err, appstore.ErrNotFound) {
 		problem(w, http.StatusNotFound, "not_found", "recurso nao encontrado")
 		return

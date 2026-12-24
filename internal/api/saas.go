@@ -22,6 +22,8 @@ var allowedTokenScopes = map[string]bool{
 	"tokens:write":   true,
 	"webhooks:read":  true,
 	"webhooks:write": true,
+	"billing:read":   true,
+	"audit:read":     true,
 }
 
 func (s *Server) getCurrentCompany(w http.ResponseWriter, r *http.Request) {

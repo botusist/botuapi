@@ -201,3 +201,54 @@ func TestMessageIdempotencyAndReceipts(t *testing.T) {
 		t.Fatalf("message history invalid: %+v, %v", items, err)
 	}
 }
+
+func TestPlansQuotasAndAudit(t *testing.T) {
+	db, err := sql.Open("sqlite", "file:billing-test?mode=memory&cache=shared&_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := New(db)
+	ctx := context.Background()
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	plans, err := store.ListPlans(ctx)
+	if err != nil || len(plans) != 3 {
+		t.Fatalf("plans: %+v, %v", plans, err)
+	}
+	now := time.Now().UTC()
+	company := Company{ID: "cmp_quota", Name: "Quota", Status: "active", CreatedAt: now, UpdatedAt: now}
+	if err := store.CreateCompany(ctx, company); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE botuapi_plan SET messages_per_month=2,media_bytes_per_month=10 WHERE id='starter'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReserveUsage(ctx, company.ID, 4, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReserveUsage(ctx, company.ID, 6, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReserveUsage(ctx, company.ID, 1, now); !errors.Is(err, ErrQuotaExceeded) {
+		t.Fatalf("quota not enforced: %v", err)
+	}
+	if err := store.ReleaseUsage(ctx, company.ID, 6, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReserveUsage(ctx, company.ID, 1, now); err != nil {
+		t.Fatalf("released quota unavailable: %v", err)
+	}
+	usage, err := store.GetUsage(ctx, company.ID, now)
+	if err != nil || usage.MessageCount != 2 || usage.MediaBytes != 5 {
+		t.Fatalf("usage: %+v, %v", usage, err)
+	}
+	if err := store.SaveAudit(ctx, AuditEntry{ID: "aud_test", CompanyID: company.ID, TokenID: "tok", Action: "POST", Resource: "/api/test", StatusCode: 201, CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	audit, err := store.ListAudit(ctx, company.ID, 10)
+	if err != nil || len(audit) != 1 || audit[0].ID != "aud_test" {
+		t.Fatalf("audit: %+v, %v", audit, err)
+	}
+}

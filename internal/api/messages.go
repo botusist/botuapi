@@ -18,7 +18,7 @@ import (
 
 var idempotencyKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{8,191}$`)
 
-func (s *Server) sendIdempotent(w http.ResponseWriter, r *http.Request, messageType, sessionID, recipient string, payload any, send func() (session.SendResult, error)) {
+func (s *Server) sendIdempotent(w http.ResponseWriter, r *http.Request, messageType, sessionID, recipient string, mediaBytes int64, payload any, send func() (session.SendResult, error)) {
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if key == "" {
 		key = "auto_" + strings.ReplaceAll(uuid.NewString(), "-", "")
@@ -55,8 +55,14 @@ func (s *Server) sendIdempotent(w http.ResponseWriter, r *http.Request, messageT
 		s.replayMessage(w, record)
 		return
 	}
+	if err := s.store.ReserveUsage(r.Context(), actor.CompanyID, mediaBytes, time.Now().UTC()); err != nil {
+		_ = s.store.FailMessage(r.Context(), actor.CompanyID, record.ID, err.Error(), time.Now().UTC())
+		s.handleError(w, err)
+		return
+	}
 	result, err := send()
 	if err != nil {
+		_ = s.store.ReleaseUsage(r.Context(), actor.CompanyID, mediaBytes, time.Now().UTC())
 		_ = s.store.FailMessage(r.Context(), actor.CompanyID, record.ID, err.Error(), time.Now().UTC())
 		s.handleError(w, err)
 		return

@@ -88,3 +88,28 @@ CREATE INDEX IF NOT EXISTS botuapi_message_company_created_idx
 
 CREATE INDEX IF NOT EXISTS botuapi_message_provider_idx
     ON botuapi_message(session_id, provider_message_id);
+
+CREATE TABLE IF NOT EXISTS botuapi_plan (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, max_sessions INTEGER NOT NULL,
+    messages_per_month INTEGER NOT NULL, media_bytes_per_month INTEGER NOT NULL, created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS botuapi_subscription (
+    company_id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, status TEXT NOT NULL,
+    current_period_start INTEGER NOT NULL, current_period_end INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+    FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE,
+    FOREIGN KEY(plan_id) REFERENCES botuapi_plan(id)
+);
+
+CREATE TABLE IF NOT EXISTS botuapi_usage (
+    company_id TEXT NOT NULL, period_start INTEGER NOT NULL, message_count INTEGER NOT NULL DEFAULT 0,
+    media_bytes INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, PRIMARY KEY(company_id, period_start),
+    FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS botuapi_audit_log (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, token_id TEXT NOT NULL,
+    action TEXT NOT NULL, resource TEXT NOT NULL, status_code INTEGER NOT NULL,
+    remote_addr TEXT NOT NULL, user_agent TEXT NOT NULL, created_at INTEGER NOT NULL,
+    FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE
+);

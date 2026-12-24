@@ -129,6 +129,31 @@ func (s *Store) Migrate(ctx context.Context) error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS botuapi_message_company_created_idx ON botuapi_message(company_id, created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS botuapi_message_provider_idx ON botuapi_message(session_id, provider_message_id)`,
+		`CREATE TABLE IF NOT EXISTS botuapi_plan (
+			id TEXT PRIMARY KEY, name TEXT NOT NULL, max_sessions INTEGER NOT NULL,
+			messages_per_month INTEGER NOT NULL, media_bytes_per_month INTEGER NOT NULL,
+			created_at INTEGER NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS botuapi_subscription (
+			company_id TEXT PRIMARY KEY, plan_id TEXT NOT NULL, status TEXT NOT NULL,
+			current_period_start INTEGER NOT NULL, current_period_end INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL,
+			FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE,
+			FOREIGN KEY(plan_id) REFERENCES botuapi_plan(id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS botuapi_usage (
+			company_id TEXT NOT NULL, period_start INTEGER NOT NULL,
+			message_count INTEGER NOT NULL DEFAULT 0, media_bytes INTEGER NOT NULL DEFAULT 0,
+			updated_at INTEGER NOT NULL, PRIMARY KEY(company_id, period_start),
+			FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE
+		)`,
+		`CREATE TABLE IF NOT EXISTS botuapi_audit_log (
+			id TEXT PRIMARY KEY, company_id TEXT NOT NULL, token_id TEXT NOT NULL,
+			action TEXT NOT NULL, resource TEXT NOT NULL, status_code INTEGER NOT NULL,
+			remote_addr TEXT NOT NULL, user_agent TEXT NOT NULL, created_at INTEGER NOT NULL,
+			FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE
+		)`,
+		`CREATE INDEX IF NOT EXISTS botuapi_audit_company_created_idx ON botuapi_audit_log(company_id, created_at DESC)`,
 		`UPDATE botuapi_webhook_delivery SET status = 'pending' WHERE status = 'processing'`,
 	}
 	for _, statement := range statements {
@@ -145,6 +170,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 	}
 	if _, err := s.DB.ExecContext(ctx, `UPDATE botuapi_session SET company_id = ? WHERE company_id = '' OR company_id IS NULL`, DefaultCompanyID); err != nil {
 		return fmt.Errorf("assign existing sessions: %w", err)
+	}
+	if err := s.seedPlansAndDefaultSubscription(ctx); err != nil {
+		return err
 	}
 	return nil
 }
@@ -182,11 +210,33 @@ func (s *Store) CreateSession(ctx context.Context, session Session) error {
 	if session.CompanyID == "" {
 		session.CompanyID = DefaultCompanyID
 	}
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO botuapi_session
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	quotaQuery := `SELECT p.max_sessions FROM botuapi_subscription sub JOIN botuapi_plan p ON p.id=sub.plan_id WHERE sub.company_id=? AND sub.status='active'`
+	if s.Dialect == "mysql" {
+		quotaQuery += ` FOR UPDATE`
+	}
+	var maxSessions, currentSessions int
+	if err := tx.QueryRowContext(ctx, quotaQuery, session.CompanyID).Scan(&maxSessions); err != nil {
+		return err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM botuapi_session WHERE company_id=?`, session.CompanyID).Scan(&currentSessions); err != nil {
+		return err
+	}
+	if currentSessions >= maxSessions {
+		return ErrQuotaExceeded
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO botuapi_session
 		(id, company_id, name, webhook_url, state, last_error, created_at, updated_at) VALUES (?, ?, ?, ?, ?, '', ?, ?)`,
 		session.ID, session.CompanyID, session.Name, session.WebhookURL, session.State,
 		session.CreatedAt.UnixMilli(), session.UpdatedAt.UnixMilli())
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) GetSession(ctx context.Context, id string) (Session, error) {
