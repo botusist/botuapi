@@ -2,12 +2,14 @@
   "name": "botuapi-admin",
   "private": true,
   "scripts": {
+    "build:docs": "node scripts/build-docs.mjs",
     "build:css": "tailwindcss -i internal/site/src/input.css -o internal/site/dist/assets/styles.css --minify",
     "lint:openapi": "redocly lint internal/apidocs/openapi.yaml"
   },
   "devDependencies": {
     "@tailwindcss/cli": "4.3.5",
     "@redocly/cli": "2.99.0",
+    "swagger-ui-dist": "5.36.0",
     "tailwindcss": "4.3.5"
   }
 }

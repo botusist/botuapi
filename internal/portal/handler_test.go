@@ -18,4 +18,9 @@ func TestHandlerServesPortalAndRedirectsCanonicalPath(t *testing.T) {
 	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "/app/app.js") {
 		t.Fatalf("portal not served: %d", recorder.Code)
 	}
+	recorder = httptest.NewRecorder()
+	Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/app/app.js", nil))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "href='/docs/'") {
+		t.Fatalf("documentation link missing from portal javascript: %d", recorder.Code)
+	}
 }

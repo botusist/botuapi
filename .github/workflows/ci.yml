@@ -37,6 +37,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run build:docs
+      - run: git diff --exit-code -- internal/apidocs/dist/vendor
       - run: npm run build:css
       - run: git diff --exit-code -- internal/site/dist/assets/styles.css
       - run: npm run lint:openapi

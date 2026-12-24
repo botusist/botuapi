@@ -33,3 +33,27 @@ func TestSpecificationReturnsCopy(t *testing.T) {
 		t.Fatal("Specification exposed the embedded backing array")
 	}
 }
+
+func TestUIHandlerServesInteractiveDocumentation(t *testing.T) {
+	handler := UIHandler()
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/docs", nil))
+	if recorder.Code != http.StatusPermanentRedirect || recorder.Header().Get("Location") != "/docs/" {
+		t.Fatalf("unexpected docs redirect: %d %q", recorder.Code, recorder.Header().Get("Location"))
+	}
+
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/docs/", nil))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "swagger-ui") || !strings.Contains(recorder.Body.String(), "Documentação da API") {
+		t.Fatalf("interactive docs not served: %d", recorder.Code)
+	}
+	if policy := recorder.Header().Get("Content-Security-Policy"); !strings.Contains(policy, "script-src 'self'") {
+		t.Fatalf("missing restrictive content security policy: %q", policy)
+	}
+
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/docs/docs.js", nil))
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), "SwaggerUIBundle") {
+		t.Fatalf("docs javascript not served: %d", recorder.Code)
+	}
+}

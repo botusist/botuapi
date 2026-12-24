@@ -1,4 +1,5 @@
 const $=s=>document.querySelector(s);let company=null;
+const docsLink=$('a[href="/openapi.yaml"]');docsLink.href='/docs/';docsLink.removeAttribute('target');docsLink.removeAttribute('rel');docsLink.textContent='Documentação API';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(path,options={}){const headers={...(options.headers||{})};if(options.body&&!headers['Content-Type'])headers['Content-Type']='application/json';const response=await fetch(path,{...options,headers});if(response.status===401){location.href='/entrar/?next=/app/';throw Error('Sua sessão expirou.')}if(!response.ok){let data={};try{data=await response.json()}catch{}throw Error(data.error?.detail||`HTTP ${response.status}`)}return response.status===204?null:response.json()}
 function notice(message,bad=false){const node=$('#notice');node.textContent=message;node.className=`rounded-xl border px-4 py-3 text-sm ${bad?'border-rose-800 bg-rose-950 text-rose-300':'border-lime-700 bg-lime-950 text-lime-300'}`;setTimeout(()=>node.classList.add('hidden'),5000)}

@@ -2,7 +2,19 @@ openapi: 3.1.0
 info:
   title: BotuAPI SaaS
   version: 1.0.0
-  description: API multiempresa para sessões e mensagens WhatsApp.
+  description: |
+    API SaaS multiempresa para sessões e mensagens WhatsApp.
+
+    **Autenticação:** crie um token no portal do cliente e informe-o como
+    `Authorization: Bearer SEU_TOKEN`. Tokens possuem escopos e podem ser
+    revogados imediatamente.
+
+    **Idempotência:** nos endpoints de envio, use um `Idempotency-Key` único
+    por operação. Repetir a mesma chave e o mesmo corpo devolve o resultado
+    persistido sem duplicar a mensagem.
+externalDocs:
+  description: Guia, exemplos cURL e operação da plataforma
+  url: https://github.com/botusist/botuapi#readme
 servers:
   - url: /
 security:
@@ -28,14 +40,14 @@ paths:
       tags: [Contas]
       security: []
       summary: Cadastrar empresa e proprietário
-      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RegisterRequest'}}}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RegisterRequest'}, example: {company_name: Acme Atendimento, name: Ana Silva, email: ana@acme.com, password: frase-segura-com-12-caracteres}}}}
       responses: {'201': {description: Conta criada e cookie de sessão emitido, headers: {Set-Cookie: {schema: {type: string}}}, content: {application/json: {schema: {$ref: '#/components/schemas/Identity'}}}}, '409': {$ref: '#/components/responses/Problem'}, '422': {$ref: '#/components/responses/Problem'}}
   /api/v1/auth/login:
     post:
       tags: [Contas]
       security: []
       summary: Entrar no portal
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [email, password], properties: {email: {type: string, format: email}, password: {type: string, format: password}}}}}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [email, password], properties: {email: {type: string, format: email}, password: {type: string, format: password}}}, example: {email: ana@acme.com, password: frase-segura-com-12-caracteres}}}}
       responses: {'200': {description: Autenticado e cookie de sessão emitido, headers: {Set-Cookie: {schema: {type: string}}}, content: {application/json: {schema: {type: object, properties: {user: {$ref: '#/components/schemas/User'}}}}}}, '401': {$ref: '#/components/responses/Problem'}}
   /api/v1/auth/logout:
     post: {tags: [Contas], security: [{cookieAuth: []}], summary: Encerrar sessão do portal, responses: {'204': {description: Sessão encerrada}}}
@@ -53,7 +65,7 @@ paths:
       tags: [Empresas]
       summary: Criar empresa
       description: Requer platform:admin.
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: {type: string, maxLength: 160}}}}}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: {type: string, maxLength: 160}}}, example: {name: Cliente gerenciado}}}}
       responses: {'201': {description: Criada, content: {application/json: {schema: {$ref: '#/components/schemas/Company'}}}}, '422': {$ref: '#/components/responses/Problem'}}
   /api/v1/companies/{id}:
     patch:
@@ -68,7 +80,7 @@ paths:
       tags: [Empresas]
       summary: Emitir token
       parameters: [{$ref: '#/components/parameters/CompanyID'}]
-      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateToken'}}}}
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateToken'}, example: {name: Integração ERP, scopes: [sessions:read, sessions:write, messages:send, messages:read], rate_limit_per_minute: 120}}}}
       responses: {'201': {description: Token exibido uma vez, content: {application/json: {schema: {type: object, properties: {token: {type: string}, data: {$ref: '#/components/schemas/APIToken'}}}}}}, '422': {$ref: '#/components/responses/Problem'}}
   /api/v1/companies/{id}/tokens/{token_id}:
     delete:
@@ -99,7 +111,7 @@ paths:
     post:
       tags: [Sessões]
       summary: Criar sessão
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: {type: string}, webhook_url: {type: string, format: uri}}}}}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: {type: string}, webhook_url: {type: string, format: uri}}}, example: {name: WhatsApp principal, webhook_url: 'https://app.acme.com/webhooks/botuapi'}}}}
       responses: {'201': {description: Criada, content: {application/json: {schema: {$ref: '#/components/schemas/Session'}}}}, '402': {$ref: '#/components/responses/Problem'}}
   /api/v1/sessions/{id}:
     get: {tags: [Sessões], summary: Consultar sessão, parameters: [{$ref: '#/components/parameters/SessionID'}], responses: {'200': {description: Sessão, content: {application/json: {schema: {$ref: '#/components/schemas/Session'}}}}, '404': {$ref: '#/components/responses/Problem'}}}
@@ -131,11 +143,11 @@ paths:
   /api/v1/messages/text:
     $ref: '#/components/pathItems/TextSend'
   /api/v1/messages/buttons:
-    $ref: '#/components/pathItems/JSONSend'
+    $ref: '#/components/pathItems/ButtonsSend'
   /api/v1/messages/url-buttons:
-    $ref: '#/components/pathItems/JSONSend'
+    $ref: '#/components/pathItems/URLButtonsSend'
   /api/v1/messages/list:
-    $ref: '#/components/pathItems/JSONSend'
+    $ref: '#/components/pathItems/ListSend'
   /api/v1/messages/image:
     $ref: '#/components/pathItems/MediaSend'
   /api/v1/messages/audio:
@@ -152,8 +164,8 @@ paths:
     post: {tags: [Webhooks], summary: Reenfileirar webhook, parameters: [{name: event_id, in: path, required: true, schema: {type: string}}], responses: {'202': {description: Reenfileirado}, '404': {$ref: '#/components/responses/Problem'}}}
 components:
   securitySchemes:
-    bearerAuth: {type: http, scheme: bearer, bearerFormat: BotuAPI token}
-    cookieAuth: {type: apiKey, in: cookie, name: botuapi_session}
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: BotuAPI token, description: Token criado no portal do cliente ou token administrativo da plataforma.}
+    cookieAuth: {type: apiKey, in: cookie, name: botuapi_session, description: Sessão HttpOnly emitida pelo login do portal.}
   parameters:
     CompanyID: {name: id, in: path, required: true, schema: {type: string}}
     SessionID: {name: id, in: path, required: true, schema: {type: string}}
@@ -177,12 +189,28 @@ components:
         parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
         requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TextRequest'}}}}
         responses: {'200': {description: Aceita, headers: {Idempotency-Key: {schema: {type: string}}, X-Idempotent-Replay: {schema: {type: string}}}, content: {application/json: {schema: {$ref: '#/components/schemas/SendResult'}}}}, '402': {$ref: '#/components/responses/Problem'}, '409': {$ref: '#/components/responses/Problem'}}
-    JSONSend:
+    ButtonsSend:
       post:
         tags: [Mensagens]
-        summary: Enviar mensagem interativa
+        summary: Enviar botões de resposta rápida
         parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
-        requestBody: {required: true, content: {application/json: {schema: {type: object, required: [session_id, to], properties: {session_id: {type: string}, to: {type: string}}}}}}
+        requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ButtonsRequest'}, example: {session_id: ses_123, to: '5514999999999', text: Como podemos ajudar?, footer: Escolha uma opção, buttons: [{id: vendas, text: Vendas}, {id: suporte, text: Suporte}]}}}}
+        responses: {'200': {description: Aceita, content: {application/json: {schema: {$ref: '#/components/schemas/SendResult'}}}}, '409': {$ref: '#/components/responses/Problem'}}
+    URLButtonsSend:
+      post:
+        tags: [Mensagens]
+        summary: Enviar botões com URL
+        description: Recurso experimental; homologue a renderização nas versões de WhatsApp usadas por seus destinatários.
+        parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+        requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/URLButtonsRequest'}, example: {session_id: ses_123, to: '5514999999999', text: Acompanhe seu pedido, footer: Acme, buttons: [{id: acompanhar, text: Abrir rastreio, url: 'https://acme.com/pedido/123'}]}}}}
+        responses: {'200': {description: Aceita, content: {application/json: {schema: {$ref: '#/components/schemas/SendResult'}}}}, '409': {$ref: '#/components/responses/Problem'}}
+    ListSend:
+      post:
+        tags: [Mensagens]
+        summary: Enviar lista interativa
+        description: Recurso experimental; homologue a renderização nas versões de WhatsApp usadas por seus destinatários.
+        parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+        requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ListRequest'}, example: {session_id: ses_123, to: '5514999999999', title: Catálogo, text: Escolha uma categoria, button_text: Ver opções, footer: Acme, sections: [{title: Atendimento, rows: [{id: vendas, title: Vendas, description: Falar com o time comercial}, {id: suporte, title: Suporte, description: Resolver um problema}]}]}}}}
         responses: {'200': {description: Aceita, content: {application/json: {schema: {$ref: '#/components/schemas/SendResult'}}}}, '409': {$ref: '#/components/responses/Problem'}}
     MediaSend:
       post:
@@ -205,7 +233,14 @@ components:
     CreateToken: {type: object, required: [name, scopes], properties: {name: {type: string}, scopes: {type: array, items: {type: string}}, rate_limit_per_minute: {type: integer, minimum: 1, maximum: 10000}}}
     Session: {type: object, properties: {id: {type: string}, company_id: {type: string}, name: {type: string}, state: {type: string}, webhook_url: {type: string}, created_at: {type: string, format: date-time}, updated_at: {type: string, format: date-time}}}
     QR: {type: object, properties: {code: {type: string}, png_base64: {type: string, contentEncoding: base64}, expires_at: {type: string, format: date-time}}}
-    TextRequest: {type: object, required: [session_id, to, text], properties: {session_id: {type: string}, to: {type: string, pattern: '^[1-9][0-9]{7,14}$'}, text: {type: string}}}
+    TextRequest: {type: object, required: [session_id, to, text], properties: {session_id: {type: string, example: ses_123}, to: {type: string, pattern: '^[1-9][0-9]{7,14}$', example: '5514999999999'}, text: {type: string, example: Olá! Sua solicitação foi recebida.}}}
+    Button: {type: object, required: [id, text], properties: {id: {type: string}, text: {type: string}}}
+    URLButton: {type: object, required: [id, text, url], properties: {id: {type: string}, text: {type: string}, url: {type: string, format: uri}}}
+    ListRow: {type: object, required: [id, title], properties: {id: {type: string}, title: {type: string}, description: {type: string}}}
+    ListSection: {type: object, required: [title, rows], properties: {title: {type: string}, rows: {type: array, minItems: 1, items: {$ref: '#/components/schemas/ListRow'}}}}
+    ButtonsRequest: {type: object, required: [session_id, to, text, buttons], properties: {session_id: {type: string}, to: {type: string, pattern: '^[1-9][0-9]{7,14}$'}, text: {type: string}, footer: {type: string}, buttons: {type: array, minItems: 1, maxItems: 3, items: {$ref: '#/components/schemas/Button'}}}}
+    URLButtonsRequest: {type: object, required: [session_id, to, text, buttons], properties: {session_id: {type: string}, to: {type: string, pattern: '^[1-9][0-9]{7,14}$'}, text: {type: string}, footer: {type: string}, buttons: {type: array, minItems: 1, maxItems: 3, items: {$ref: '#/components/schemas/URLButton'}}}}
+    ListRequest: {type: object, required: [session_id, to, title, text, button_text, sections], properties: {session_id: {type: string}, to: {type: string, pattern: '^[1-9][0-9]{7,14}$'}, title: {type: string}, text: {type: string}, button_text: {type: string}, footer: {type: string}, sections: {type: array, minItems: 1, items: {$ref: '#/components/schemas/ListSection'}}}}
     SendResult: {type: object, properties: {request_id: {type: string}, id: {type: string}, timestamp: {type: string, format: date-time}, state: {type: string}}}
     Message: {type: object, properties: {id: {type: string}, session_id: {type: string}, message_type: {type: string}, to: {type: string}, provider_message_id: {type: string}, status: {type: string}, created_at: {type: string, format: date-time}, delivered_at: {type: string, format: date-time}, read_at: {type: string, format: date-time}}}
     Plan: {type: object, properties: {id: {type: string}, name: {type: string}, max_sessions: {type: integer}, messages_per_month: {type: integer}, media_bytes_per_month: {type: integer}}}

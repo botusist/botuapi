@@ -38,7 +38,14 @@ func TestMySQLSaaSMigrationsAndLifecycle(t *testing.T) {
 	if err := store.RegisterCustomer(ctx, company, user); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = db.Exec(`DELETE FROM botuapi_company WHERE id = ?`, company.ID) })
+	// Use a defer registered after db.Close so this runs while the connection is
+	// still open. testing.T cleanup callbacks run after function defers, which
+	// previously made this deletion silently execute against a closed database.
+	defer func() {
+		if _, err := db.Exec(`DELETE FROM botuapi_company WHERE id = ?`, company.ID); err != nil {
+			t.Errorf("clean MySQL test company: %v", err)
+		}
+	}()
 	sessionHash := sha256.Sum256([]byte("ci-web-session-" + suffix))
 	if err := store.CreateWebSession(ctx, "wss_ci_"+suffix, user.ID, sessionHash[:], now.Add(time.Hour), now); err != nil {
 		t.Fatal(err)

@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
 @source "../dist/**/*.html";
 @source "../../portal/dist/**/*.{html,js}";
 @source "../../admin/dist/**/*.{html,js}";

@@ -41,6 +41,8 @@ func New(manager *session.Manager, appDB, credentialDB *sql.DB, store *appstore.
 	mux.Handle("GET /admin/", admin.Handler())
 	mux.Handle("GET /app", portal.Handler())
 	mux.Handle("GET /app/", portal.Handler())
+	mux.Handle("GET /docs", apidocs.UIHandler())
+	mux.Handle("GET /docs/", apidocs.UIHandler())
 	mux.Handle("GET /openapi.yaml", apidocs.Handler())
 	mux.HandleFunc("GET /healthz", server.health)
 	mux.HandleFunc("GET /readyz", server.ready)

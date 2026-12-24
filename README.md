@@ -38,10 +38,11 @@ O binário entrega toda a experiência web, sem CDN ou dependência externa em r
 
 A sessão do cliente dura até sete dias e usa cookie `HttpOnly`, `SameSite=Strict` e `Secure` sob HTTPS. O console administrativo exige o token de `BOTUAPI_API_TOKEN`, mantido somente em `sessionStorage` do navegador. Os arquivos HTML, JavaScript e CSS são incluídos no binário com `go:embed`.
 
-O contrato OpenAPI 3.1 está disponível sem autenticação em `GET /openapi.yaml`. Para recompilar o Tailwind e validar o contrato durante o desenvolvimento, use Node.js 22:
+Uma documentação interativa estilo Swagger está disponível em `GET /docs/`, com exemplos, autorização Bearer e execução de requisições no ambiente atual. O contrato OpenAPI 3.1 bruto permanece disponível sem autenticação em `GET /openapi.yaml`. Para recompilar os assets locais do Swagger UI e do Tailwind e validar o contrato durante o desenvolvimento, use Node.js 22:
 
 ```sh
 npm ci
+npm run build:docs
 npm run build:css
 npm run lint:openapi
 ```
