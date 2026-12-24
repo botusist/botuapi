@@ -1,0 +1,8 @@
+/bin/
+/data/
+/qr.png
+/.env
+*.db
+*.db-shm
+*.db-wal
+*.log

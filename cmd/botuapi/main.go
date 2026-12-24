@@ -1,0 +1,113 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	sqlite "modernc.org/sqlite"
+
+	"go.mau.fi/whatsmeow/store/sqlstore"
+
+	"github.com/botuapi/server/internal/api"
+	"github.com/botuapi/server/internal/config"
+	"github.com/botuapi/server/internal/logging"
+	"github.com/botuapi/server/internal/session"
+	appstore "github.com/botuapi/server/internal/store"
+	"github.com/botuapi/server/internal/webhook"
+)
+
+func main() {
+	cfg, err := config.Load()
+	if err != nil {
+		slog.Error("configuracao invalida", "error", err)
+		os.Exit(2)
+	}
+	level := slog.LevelInfo
+	if strings.EqualFold(cfg.LogLevel, "debug") {
+		level = slog.LevelDebug
+	}
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
+	slog.SetDefault(logger)
+
+	if err := ensureStoreDirectory(cfg.StoreDSN); err != nil {
+		logger.Error("falha ao criar diretorio de dados", "error", err)
+		os.Exit(1)
+	}
+	// modernc is pure Go and registers "sqlite". whatsmeow's dbutil expects the
+	// conventional dialect/driver name "sqlite3", so register a safe alias.
+	sql.Register("sqlite3", &sqlite.Driver{})
+	db, err := sql.Open("sqlite3", cfg.StoreDSN)
+	if err != nil {
+		logger.Error("falha ao abrir armazenamento", "error", err)
+		os.Exit(1)
+	}
+	db.SetMaxOpenConns(1)
+	defer db.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	container := sqlstore.NewWithDB(db, "sqlite3", logging.NewWhatsmeow(logger, "database"))
+	if err := container.Upgrade(ctx); err != nil {
+		cancel()
+		logger.Error("falha ao migrar sqlstore whatsmeow", "error", err)
+		os.Exit(1)
+	}
+	store := appstore.New(db)
+	if err := store.Migrate(ctx); err != nil {
+		cancel()
+		logger.Error("falha ao migrar metadados", "error", err)
+		os.Exit(1)
+	}
+	dispatcher := webhook.New(cfg.WebhookSecret, logger)
+	dispatcher.Start(context.Background(), store)
+	defer dispatcher.Stop()
+	manager := session.NewManager(store, container, dispatcher, logger)
+	if err := manager.Restore(ctx); err != nil {
+		cancel()
+		logger.Error("falha ao restaurar sessoes", "error", err)
+		os.Exit(1)
+	}
+	cancel()
+	go manager.RestoreConnections(context.Background())
+
+	httpServer := &http.Server{Addr: cfg.ListenAddr, Handler: api.New(manager, db, cfg.APIToken, logger), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+	errorsCh := make(chan error, 1)
+	go func() {
+		logger.Info("servidor iniciado", "listen_addr", cfg.ListenAddr)
+		errorsCh <- httpServer.ListenAndServe()
+	}()
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	select {
+	case sig := <-signals:
+		logger.Info("encerramento solicitado", "signal", sig.String())
+	case err := <-errorsCh:
+		if !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("servidor HTTP encerrou", "error", err)
+		}
+	}
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer shutdownCancel()
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+		logger.Error("encerramento HTTP incompleto", "error", err)
+	}
+	manager.Close()
+	logger.Info("servidor encerrado")
+}
+
+func ensureStoreDirectory(dsn string) error {
+	path := strings.TrimPrefix(strings.SplitN(dsn, "?", 2)[0], "file:")
+	if path == "" || path == ":memory:" {
+		return nil
+	}
+	return os.MkdirAll(filepath.Dir(path), 0o750)
+}

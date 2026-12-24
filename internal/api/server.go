@@ -1,0 +1,331 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"runtime/debug"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/botuapi/server/internal/session"
+	appstore "github.com/botuapi/server/internal/store"
+)
+
+type Server struct {
+	manager   *session.Manager
+	db        *sql.DB
+	logger    *slog.Logger
+	tokenHash [32]byte
+	startedAt time.Time
+}
+
+func New(manager *session.Manager, db *sql.DB, token string, logger *slog.Logger) http.Handler {
+	server := &Server{manager: manager, db: db, logger: logger, tokenHash: sha256.Sum256([]byte(token)), startedAt: time.Now().UTC()}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", server.health)
+	mux.HandleFunc("GET /readyz", server.ready)
+	mux.HandleFunc("GET /api/v1/info", server.info)
+	mux.HandleFunc("POST /api/v1/sessions", server.createSession)
+	mux.HandleFunc("GET /api/v1/sessions", server.listSessions)
+	mux.HandleFunc("GET /api/v1/sessions/{id}", server.getSession)
+	mux.HandleFunc("GET /api/v1/sessions/{id}/qr", server.getQR)
+	mux.HandleFunc("GET /api/v1/sessions/{id}/capabilities", server.capabilities)
+	mux.HandleFunc("POST /api/v1/sessions/{id}/connect", server.connect)
+	mux.HandleFunc("POST /api/v1/sessions/{id}/reconnect", server.reconnect)
+	mux.HandleFunc("POST /api/v1/sessions/{id}/disconnect", server.disconnect)
+	mux.HandleFunc("POST /api/v1/sessions/{id}/logout", server.logout)
+	mux.HandleFunc("DELETE /api/v1/sessions/{id}", server.deleteSession)
+	mux.HandleFunc("POST /api/v1/messages/text", server.sendText)
+	mux.HandleFunc("POST /api/v1/messages/buttons", server.sendButtons)
+	mux.HandleFunc("POST /api/v1/messages/url-buttons", server.sendURLButtons)
+	mux.HandleFunc("POST /api/v1/messages/list", server.sendList)
+	return server.recover(server.accessLog(server.authenticate(mux)))
+}
+
+func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+}
+
+func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.db.PingContext(ctx); err != nil {
+		problem(w, http.StatusServiceUnavailable, "not_ready", "armazenamento indisponivel")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ready"})
+}
+
+func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
+	version, revision := "dev", "unknown"
+	if build, ok := debug.ReadBuildInfo(); ok {
+		if build.Main.Version != "" && build.Main.Version != "(devel)" {
+			version = build.Main.Version
+		}
+		for _, setting := range build.Settings {
+			if setting.Key == "vcs.revision" {
+				revision = setting.Value
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"name": "BotuAPI Server", "version": version, "revision": revision, "uptime_seconds": int64(time.Since(s.startedAt).Seconds()), "api": "v1", "storage": map[string]string{"whatsmeow_credentials": "sqlite (sqlstore oficial)", "commercial_data": "nao implementado nesta etapa"}})
+}
+
+type createSessionRequest struct {
+	Name       string `json:"name"`
+	WebhookURL string `json:"webhook_url"`
+}
+
+func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
+	var request createSessionRequest
+	if !decode(w, r, &request) {
+		return
+	}
+	item, err := s.manager.Create(r.Context(), request.Name, request.WebhookURL)
+	if err != nil {
+		problem(w, http.StatusUnprocessableEntity, "invalid_session", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, item)
+}
+
+func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
+	items, err := s.manager.List(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	if items == nil {
+		items = []appstore.Session{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": items})
+}
+
+func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
+	item, err := s.manager.Get(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.handleError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
+
+func (s *Server) getQR(w http.ResponseWriter, r *http.Request) {
+	qr, err := s.manager.GetQR(r.PathValue("id"))
+	if err != nil {
+		s.handleError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, qr)
+}
+
+func (s *Server) capabilities(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"text":                map[string]string{"status": "available", "verification": "device_verified_2026-12-23"},
+		"quick_reply_buttons": map[string]string{"status": "available", "verification": "device_verified_2026-12-23"},
+		"url_buttons":         map[string]string{"status": "experimental", "verification": "not_device_verified"},
+		"lists":               map[string]string{"status": "experimental", "verification": "not_device_verified"},
+		"media":               map[string]string{"status": "unavailable", "reason": "not_implemented_in_phase_1"},
+	})
+}
+
+func (s *Server) connect(w http.ResponseWriter, r *http.Request) { s.action(w, r, s.manager.Connect) }
+func (s *Server) reconnect(w http.ResponseWriter, r *http.Request) {
+	s.action(w, r, s.manager.Reconnect)
+}
+func (s *Server) disconnect(w http.ResponseWriter, r *http.Request) {
+	s.action(w, r, s.manager.Disconnect)
+}
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) { s.action(w, r, s.manager.Logout) }
+
+func (s *Server) action(w http.ResponseWriter, r *http.Request, action func(context.Context, string) error) {
+	if err := action(r.Context(), r.PathValue("id")); err != nil {
+		s.handleError(w, err)
+		return
+	}
+	item, err := s.manager.Get(r.Context(), r.PathValue("id"))
+	if err != nil {
+		s.handleError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
+
+func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("confirm") != "true" {
+		problem(w, http.StatusConflict, "confirmation_required", "use ?confirm=true para excluir credenciais e metadados")
+		return
+	}
+	if err := s.manager.Delete(r.Context(), r.PathValue("id")); err != nil {
+		s.handleError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type textRequest struct {
+	SessionID string `json:"session_id"`
+	To        string `json:"to"`
+	Text      string `json:"text"`
+}
+type buttonsRequest struct {
+	SessionID string           `json:"session_id"`
+	To        string           `json:"to"`
+	Text      string           `json:"text"`
+	Footer    string           `json:"footer"`
+	Buttons   []session.Button `json:"buttons"`
+}
+type urlButtonsRequest struct {
+	SessionID string              `json:"session_id"`
+	To        string              `json:"to"`
+	Text      string              `json:"text"`
+	Footer    string              `json:"footer"`
+	Buttons   []session.URLButton `json:"buttons"`
+}
+type listRequest struct {
+	SessionID  string                `json:"session_id"`
+	To         string                `json:"to"`
+	Title      string                `json:"title"`
+	Text       string                `json:"text"`
+	ButtonText string                `json:"button_text"`
+	Footer     string                `json:"footer"`
+	Sections   []session.ListSection `json:"sections"`
+}
+
+func (s *Server) sendText(w http.ResponseWriter, r *http.Request) {
+	var v textRequest
+	if !decode(w, r, &v) {
+		return
+	}
+	result, err := s.manager.SendText(r.Context(), v.SessionID, v.To, v.Text)
+	s.sendResponse(w, result, err)
+}
+func (s *Server) sendButtons(w http.ResponseWriter, r *http.Request) {
+	var v buttonsRequest
+	if !decode(w, r, &v) {
+		return
+	}
+	result, err := s.manager.SendButtons(r.Context(), v.SessionID, v.To, v.Text, v.Footer, v.Buttons)
+	s.sendResponse(w, result, err)
+}
+func (s *Server) sendURLButtons(w http.ResponseWriter, r *http.Request) {
+	var v urlButtonsRequest
+	if !decode(w, r, &v) {
+		return
+	}
+	result, err := s.manager.SendURLButtons(r.Context(), v.SessionID, v.To, v.Text, v.Footer, v.Buttons)
+	s.sendResponse(w, result, err)
+}
+func (s *Server) sendList(w http.ResponseWriter, r *http.Request) {
+	var v listRequest
+	if !decode(w, r, &v) {
+		return
+	}
+	result, err := s.manager.SendList(r.Context(), v.SessionID, v.To, v.Title, v.Text, v.ButtonText, v.Footer, v.Sections)
+	s.sendResponse(w, result, err)
+}
+
+func (s *Server) sendResponse(w http.ResponseWriter, result session.SendResult, err error) {
+	if err != nil {
+		s.handleError(w, err)
+		return
+	}
+	// This is deliberately 200, not "delivered": SendMessage only proves that
+	// the WhatsApp server accepted the stanza. Delivery/read arrive as receipts.
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) authenticate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		header := r.Header.Get("Authorization")
+		if !strings.HasPrefix(header, "Bearer ") {
+			problem(w, http.StatusUnauthorized, "unauthorized", "Bearer token ausente")
+			return
+		}
+		candidate := sha256.Sum256([]byte(strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))))
+		if subtle.ConstantTimeCompare(candidate[:], s.tokenHash[:]) != 1 {
+			problem(w, http.StatusUnauthorized, "unauthorized", "Bearer token invalido")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) accessLog(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
+		next.ServeHTTP(w, r)
+		s.logger.Info("http_request", "method", r.Method, "path", r.URL.Path, "duration_ms", time.Since(started).Milliseconds(), "remote", r.RemoteAddr)
+	})
+}
+
+func (s *Server) recover(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				s.logger.Error("panic HTTP recuperado", "panic", fmt.Sprint(recovered))
+				problem(w, http.StatusInternalServerError, "internal_error", "erro interno")
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func decode(w http.ResponseWriter, r *http.Request, destination any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		problem(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return false
+	}
+	if !utf8.Valid(body) {
+		problem(w, http.StatusBadRequest, "invalid_encoding", "o corpo JSON deve estar codificado em UTF-8")
+		return false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(destination); err != nil {
+		problem(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return false
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		problem(w, http.StatusBadRequest, "invalid_json", "o corpo deve conter um unico objeto JSON")
+		return false
+	}
+	return true
+}
+
+func (s *Server) handleError(w http.ResponseWriter, err error) {
+	if errors.Is(err, appstore.ErrNotFound) {
+		problem(w, http.StatusNotFound, "not_found", "sessao nao encontrada")
+		return
+	}
+	problem(w, http.StatusConflict, "operation_failed", err.Error())
+}
+
+func (s *Server) internal(w http.ResponseWriter, err error) {
+	s.logger.Error("erro interno", "error", err)
+	problem(w, http.StatusInternalServerError, "internal_error", "erro interno")
+}
+func problem(w http.ResponseWriter, status int, code, detail string) {
+	writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "detail": detail}})
+}
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
