@@ -1,0 +1,6 @@
+extends:
+  - minimal
+rules:
+  # Operações de sessão e envio são reutilizadas por Path Items; IDs únicos
+  # serão adicionados quando houver geração oficial de SDK por linguagem.
+  operation-operationId: off

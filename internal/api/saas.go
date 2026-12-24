@@ -61,6 +61,54 @@ func (s *Server) createCompany(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, company)
 }
 
+func (s *Server) listCompanies(w http.ResponseWriter, r *http.Request) {
+	if !s.requireScope(w, r, "platform:admin") {
+		return
+	}
+	items, err := s.store.ListCompanies(r.Context(), 200)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	if items == nil {
+		items = []appstore.Company{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": items})
+}
+
+type updateCompanyStatusRequest struct {
+	Status string `json:"status"`
+}
+
+func (s *Server) updateCompanyStatus(w http.ResponseWriter, r *http.Request) {
+	if !s.requireScope(w, r, "platform:admin") {
+		return
+	}
+	companyID := r.PathValue("id")
+	if companyID == appstore.DefaultCompanyID {
+		problem(w, http.StatusConflict, "protected_company", "a empresa principal nao pode ser suspensa")
+		return
+	}
+	var request updateCompanyStatusRequest
+	if !decode(w, r, &request) {
+		return
+	}
+	if request.Status != "active" && request.Status != "suspended" {
+		problem(w, http.StatusUnprocessableEntity, "invalid_status", "status deve ser active ou suspended")
+		return
+	}
+	if err := s.store.SetCompanyStatus(r.Context(), companyID, request.Status, time.Now().UTC()); err != nil {
+		s.handleError(w, err)
+		return
+	}
+	company, err := s.store.GetCompany(r.Context(), companyID)
+	if err != nil {
+		s.handleError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, company)
+}
+
 type createTokenRequest struct {
 	Name               string   `json:"name"`
 	Scopes             []string `json:"scopes"`

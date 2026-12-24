@@ -18,7 +18,9 @@ import (
 
 	"github.com/botuapi/server/internal/admin"
 	"github.com/botuapi/server/internal/apidocs"
+	"github.com/botuapi/server/internal/portal"
 	"github.com/botuapi/server/internal/session"
+	"github.com/botuapi/server/internal/site"
 	appstore "github.com/botuapi/server/internal/store"
 )
 
@@ -35,14 +37,22 @@ type Server struct {
 func New(manager *session.Manager, appDB, credentialDB *sql.DB, store *appstore.Store, logger *slog.Logger) http.Handler {
 	server := &Server{manager: manager, appDB: appDB, credentialDB: credentialDB, store: store, logger: logger, limiter: newTokenLimiter(), startedAt: time.Now().UTC()}
 	mux := http.NewServeMux()
-	mux.Handle("/admin", admin.Handler())
-	mux.Handle("/admin/", admin.Handler())
+	mux.Handle("GET /admin", admin.Handler())
+	mux.Handle("GET /admin/", admin.Handler())
+	mux.Handle("GET /app", portal.Handler())
+	mux.Handle("GET /app/", portal.Handler())
 	mux.Handle("GET /openapi.yaml", apidocs.Handler())
 	mux.HandleFunc("GET /healthz", server.health)
 	mux.HandleFunc("GET /readyz", server.ready)
 	mux.HandleFunc("GET /api/v1/info", server.info)
+	mux.HandleFunc("POST /api/v1/auth/register", server.register)
+	mux.HandleFunc("POST /api/v1/auth/login", server.login)
+	mux.HandleFunc("POST /api/v1/auth/logout", server.logoutWeb)
+	mux.HandleFunc("GET /api/v1/auth/me", server.me)
 	mux.HandleFunc("GET /api/v1/company", server.getCurrentCompany)
 	mux.HandleFunc("POST /api/v1/companies", server.createCompany)
+	mux.HandleFunc("GET /api/v1/companies", server.listCompanies)
+	mux.HandleFunc("PATCH /api/v1/companies/{id}", server.updateCompanyStatus)
 	mux.HandleFunc("POST /api/v1/companies/{id}/tokens", server.createAPIToken)
 	mux.HandleFunc("DELETE /api/v1/companies/{id}/tokens/{token_id}", server.revokeAPIToken)
 	mux.HandleFunc("GET /api/v1/plans", server.listPlans)
@@ -72,6 +82,7 @@ func New(manager *session.Manager, appDB, credentialDB *sql.DB, store *appstore.
 	mux.HandleFunc("GET /api/v1/messages/{id}", server.getMessage)
 	mux.HandleFunc("GET /api/v1/webhooks/deliveries", server.listWebhookDeliveries)
 	mux.HandleFunc("POST /api/v1/webhooks/deliveries/{event_id}/retry", server.retryWebhookDelivery)
+	mux.Handle("GET /", site.Handler())
 	return server.recover(server.accessLog(server.authenticate(server.audit(mux))))
 }
 
@@ -310,34 +321,61 @@ func (s *Server) sendList(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || r.URL.Path == "/openapi.yaml" || r.URL.Path == "/admin" || strings.HasPrefix(r.URL.Path, "/admin/") {
+		if s.publicPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
 		header := r.Header.Get("Authorization")
-		if !strings.HasPrefix(header, "Bearer ") {
-			problem(w, http.StatusUnauthorized, "unauthorized", "Bearer token ausente")
+		if strings.HasPrefix(header, "Bearer ") {
+			s.authenticateBearer(next, w, r, header)
 			return
 		}
-		candidate := sha256.Sum256([]byte(strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))))
-		token, err := s.store.AuthenticateAPIToken(r.Context(), candidate[:])
+		cookie, err := r.Cookie(webSessionCookie)
+		if err != nil || cookie.Value == "" {
+			problem(w, http.StatusUnauthorized, "unauthorized", "autenticacao ausente")
+			return
+		}
+		candidate := sha256.Sum256([]byte(cookie.Value))
+		session, err := s.store.AuthenticateWebSession(r.Context(), candidate[:], time.Now().UTC())
 		if errors.Is(err, appstore.ErrNotFound) {
-			problem(w, http.StatusUnauthorized, "unauthorized", "Bearer token invalido")
+			clearWebSessionCookie(w, r)
+			problem(w, http.StatusUnauthorized, "unauthorized", "sessao expirada ou invalida")
 			return
 		}
 		if err != nil {
 			s.internal(w, err)
 			return
 		}
-		if allowed, retryAfter := s.limiter.Allow(token.ID, token.RateLimitPerMinute, time.Now()); !allowed {
-			w.Header().Set("Retry-After", fmt.Sprint(int(retryAfter.Seconds())+1))
-			problem(w, http.StatusTooManyRequests, "rate_limit_exceeded", "limite de requisicoes do token excedido")
+		if !validSameOriginRequest(r) {
+			problem(w, http.StatusForbidden, "invalid_origin", "origem da requisicao nao permitida")
 			return
 		}
-		_ = s.store.TouchAPIToken(r.Context(), token.ID, time.Now().UTC())
-		ctx := context.WithValue(r.Context(), principalContextKey{}, principal{APIToken: token})
+		token := appstore.APIToken{ID: "web_" + session.ID, CompanyID: session.User.CompanyID, Name: session.User.Name,
+			Scopes: customerWebScopes, RateLimitPerMinute: 600, CreatedAt: session.User.CreatedAt}
+		ctx := context.WithValue(r.Context(), principalContextKey{}, principal{APIToken: token, User: &session.User})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+func (s *Server) authenticateBearer(next http.Handler, w http.ResponseWriter, r *http.Request, header string) {
+	candidate := sha256.Sum256([]byte(strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))))
+	token, err := s.store.AuthenticateAPIToken(r.Context(), candidate[:])
+	if errors.Is(err, appstore.ErrNotFound) {
+		problem(w, http.StatusUnauthorized, "unauthorized", "Bearer token invalido")
+		return
+	}
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	if allowed, retryAfter := s.limiter.Allow(token.ID, token.RateLimitPerMinute, time.Now()); !allowed {
+		w.Header().Set("Retry-After", fmt.Sprint(int(retryAfter.Seconds())+1))
+		problem(w, http.StatusTooManyRequests, "rate_limit_exceeded", "limite de requisicoes do token excedido")
+		return
+	}
+	_ = s.store.TouchAPIToken(r.Context(), token.ID, time.Now().UTC())
+	ctx := context.WithValue(r.Context(), principalContextKey{}, principal{APIToken: token})
+	next.ServeHTTP(w, r.WithContext(ctx))
 }
 
 func (s *Server) accessLog(next http.Handler) http.Handler {

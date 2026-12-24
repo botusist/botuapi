@@ -33,10 +33,19 @@ func TestMySQLSaaSMigrationsAndLifecycle(t *testing.T) {
 	now := time.Now().UTC()
 	suffix := now.Format("150405.000000")
 	company := Company{ID: "cmp_ci_" + suffix, Name: "CI", Status: "active", CreatedAt: now, UpdatedAt: now}
-	if err := store.CreateCompany(ctx, company); err != nil {
+	user := User{ID: "usr_ci_" + suffix, CompanyID: company.ID, Name: "CI Owner", Email: "ci-" + suffix + "@example.com",
+		PasswordHash: []byte("test-hash"), Role: "owner", Status: "active", CreatedAt: now, UpdatedAt: now}
+	if err := store.RegisterCustomer(ctx, company, user); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = db.Exec(`DELETE FROM botuapi_company WHERE id = ?`, company.ID) })
+	sessionHash := sha256.Sum256([]byte("ci-web-session-" + suffix))
+	if err := store.CreateWebSession(ctx, "wss_ci_"+suffix, user.ID, sessionHash[:], now.Add(time.Hour), now); err != nil {
+		t.Fatal(err)
+	}
+	if authenticated, err := store.AuthenticateWebSession(ctx, sessionHash[:], now); err != nil || authenticated.User.ID != user.ID {
+		t.Fatalf("MySQL web session failed: %+v, %v", authenticated, err)
+	}
 	hash := sha256.Sum256([]byte("ci-token-" + suffix))
 	token := APIToken{ID: "tok_ci_" + suffix, CompanyID: company.ID, Name: "CI", Scopes: []string{"sessions:read"}, RateLimitPerMinute: 10, CreatedAt: now}
 	if err := store.CreateAPIToken(ctx, token, hash[:]); err != nil {

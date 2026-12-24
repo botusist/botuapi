@@ -21,6 +21,33 @@ CREATE TABLE IF NOT EXISTS botuapi_api_token (
     FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS botuapi_user (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    password_hash BLOB NOT NULL,
+    role TEXT NOT NULL DEFAULT 'owner',
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS botuapi_user_company_idx ON botuapi_user(company_id);
+
+CREATE TABLE IF NOT EXISTS botuapi_web_session (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    token_hash BLOB NOT NULL UNIQUE,
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    FOREIGN KEY(user_id) REFERENCES botuapi_user(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS botuapi_web_session_expires_idx ON botuapi_web_session(expires_at);
+
 CREATE TABLE IF NOT EXISTS botuapi_session (
     id TEXT PRIMARY KEY,
     company_id TEXT NOT NULL,

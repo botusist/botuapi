@@ -7,13 +7,15 @@ servers:
   - url: /
 security:
   - bearerAuth: []
+  - cookieAuth: []
 tags:
-  - {name: Sistema}
-  - {name: Empresas}
-  - {name: Sessões}
-  - {name: Mensagens}
-  - {name: Webhooks}
-  - {name: Cobrança}
+  - {name: Sistema, description: 'Saúde e informações do serviço.'}
+  - {name: Contas, description: 'Cadastro e sessões humanas do portal.'}
+  - {name: Empresas, description: 'Empresas, tokens e auditoria multiempresa.'}
+  - {name: Sessões, description: 'Conexões isoladas com o WhatsApp.'}
+  - {name: Mensagens, description: 'Envio idempotente e histórico de mensagens.'}
+  - {name: Webhooks, description: 'Entregas persistentes e retentativas.'}
+  - {name: Cobrança, description: 'Planos, assinaturas e consumo.'}
 paths:
   /healthz:
     get: {tags: [Sistema], security: [], summary: Processo saudável, responses: {'200': {$ref: '#/components/responses/OK'}}}
@@ -21,15 +23,46 @@ paths:
     get: {tags: [Sistema], security: [], summary: Bancos disponíveis, responses: {'200': {$ref: '#/components/responses/OK'}, '503': {$ref: '#/components/responses/Problem'}}}
   /api/v1/info:
     get: {tags: [Sistema], summary: Informações do servidor, responses: {'200': {$ref: '#/components/responses/OK'}}}
+  /api/v1/auth/register:
+    post:
+      tags: [Contas]
+      security: []
+      summary: Cadastrar empresa e proprietário
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RegisterRequest'}}}}
+      responses: {'201': {description: Conta criada e cookie de sessão emitido, headers: {Set-Cookie: {schema: {type: string}}}, content: {application/json: {schema: {$ref: '#/components/schemas/Identity'}}}}, '409': {$ref: '#/components/responses/Problem'}, '422': {$ref: '#/components/responses/Problem'}}
+  /api/v1/auth/login:
+    post:
+      tags: [Contas]
+      security: []
+      summary: Entrar no portal
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [email, password], properties: {email: {type: string, format: email}, password: {type: string, format: password}}}}}}
+      responses: {'200': {description: Autenticado e cookie de sessão emitido, headers: {Set-Cookie: {schema: {type: string}}}, content: {application/json: {schema: {type: object, properties: {user: {$ref: '#/components/schemas/User'}}}}}}, '401': {$ref: '#/components/responses/Problem'}}
+  /api/v1/auth/logout:
+    post: {tags: [Contas], security: [{cookieAuth: []}], summary: Encerrar sessão do portal, responses: {'204': {description: Sessão encerrada}}}
+  /api/v1/auth/me:
+    get: {tags: [Contas], security: [{cookieAuth: []}], summary: Identidade autenticada no portal, responses: {'200': {description: Usuário e empresa, content: {application/json: {schema: {$ref: '#/components/schemas/Identity'}}}}, '401': {$ref: '#/components/responses/Problem'}}}
   /api/v1/company:
     get: {tags: [Empresas], summary: Empresa autenticada, responses: {'200': {description: Empresa, content: {application/json: {schema: {$ref: '#/components/schemas/Company'}}}}, '401': {$ref: '#/components/responses/Problem'}}}
   /api/v1/companies:
+    get:
+      tags: [Empresas]
+      summary: Listar empresas da plataforma
+      description: Requer platform:admin.
+      responses: {'200': {$ref: '#/components/responses/DataList'}, '403': {$ref: '#/components/responses/Problem'}}
     post:
       tags: [Empresas]
       summary: Criar empresa
       description: Requer platform:admin.
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: {type: string, maxLength: 160}}}}}}
       responses: {'201': {description: Criada, content: {application/json: {schema: {$ref: '#/components/schemas/Company'}}}}, '422': {$ref: '#/components/responses/Problem'}}
+  /api/v1/companies/{id}:
+    patch:
+      tags: [Empresas]
+      summary: Suspender ou reativar empresa
+      description: Requer platform:admin.
+      parameters: [{$ref: '#/components/parameters/CompanyID'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [status], properties: {status: {type: string, enum: [active, suspended]}}}}}}
+      responses: {'200': {description: Empresa atualizada, content: {application/json: {schema: {$ref: '#/components/schemas/Company'}}}}, '404': {$ref: '#/components/responses/Problem'}}
   /api/v1/companies/{id}/tokens:
     post:
       tags: [Empresas]
@@ -120,6 +153,7 @@ paths:
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer, bearerFormat: BotuAPI token}
+    cookieAuth: {type: apiKey, in: cookie, name: botuapi_session}
   parameters:
     CompanyID: {name: id, in: path, required: true, schema: {type: string}}
     SessionID: {name: id, in: path, required: true, schema: {type: string}}
@@ -163,7 +197,10 @@ components:
         responses: {'200': {description: Aceita, content: {application/json: {schema: {$ref: '#/components/schemas/SendResult'}}}}, '413': {$ref: '#/components/responses/Problem'}}
   schemas:
     Problem: {type: object, required: [error], properties: {error: {type: object, required: [code, detail], properties: {code: {type: string}, detail: {type: string}}}}}
-    Company: {type: object, required: [id, name, status], properties: {id: {type: string}, name: {type: string}, status: {type: string}, created_at: {type: string, format: date-time}, updated_at: {type: string, format: date-time}}}
+    Company: {type: object, required: [id, name, status], properties: {id: {type: string}, name: {type: string}, status: {type: string, enum: [active, suspended]}, plan_id: {type: string}, created_at: {type: string, format: date-time}, updated_at: {type: string, format: date-time}}}
+    User: {type: object, required: [id, company_id, name, email, role, status], properties: {id: {type: string}, company_id: {type: string}, name: {type: string}, email: {type: string, format: email}, role: {type: string, enum: [owner]}, status: {type: string, enum: [active]}, created_at: {type: string, format: date-time}, updated_at: {type: string, format: date-time}}}
+    RegisterRequest: {type: object, required: [company_name, name, email, password], properties: {company_name: {type: string, maxLength: 160}, name: {type: string, maxLength: 160}, email: {type: string, format: email, maxLength: 254}, password: {type: string, format: password, minLength: 12, maxLength: 72}}}
+    Identity: {type: object, properties: {user: {$ref: '#/components/schemas/User'}, company: {$ref: '#/components/schemas/Company'}}}
     APIToken: {type: object, properties: {id: {type: string}, company_id: {type: string}, name: {type: string}, scopes: {type: array, items: {type: string}}, rate_limit_per_minute: {type: integer}}}
     CreateToken: {type: object, required: [name, scopes], properties: {name: {type: string}, scopes: {type: array, items: {type: string}}, rate_limit_per_minute: {type: integer, minimum: 1, maximum: 10000}}}
     Session: {type: object, properties: {id: {type: string}, company_id: {type: string}, name: {type: string}, state: {type: string}, webhook_url: {type: string}, created_at: {type: string, format: date-time}, updated_at: {type: string, format: date-time}}}

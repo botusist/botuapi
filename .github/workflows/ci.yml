@@ -38,7 +38,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build:css
-      - run: git diff --exit-code -- internal/admin/dist/styles.css
+      - run: git diff --exit-code -- internal/site/dist/assets/styles.css
       - run: npm run lint:openapi
       - run: sh -n scripts/*.sh
       - run: docker compose --env-file .env.example config --quiet

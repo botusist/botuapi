@@ -29,7 +29,7 @@ func (w *statusWriter) Write(body []byte) (int, error) {
 
 func (s *Server) audit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet || !strings.HasPrefix(r.URL.Path, "/api/") {
+		if r.Method == http.MethodGet || !strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/api/v1/auth/") {
 			next.ServeHTTP(w, r)
 			return
 		}

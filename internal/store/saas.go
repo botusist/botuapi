@@ -13,6 +13,7 @@ type Company struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	Status    string    `json:"status"`
+	PlanID    string    `json:"plan_id,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -50,6 +51,29 @@ func (s *Store) migrateMySQL(ctx context.Context) error {
 			revoked_at BIGINT NULL,
 			INDEX botuapi_api_token_company_idx(company_id),
 			CONSTRAINT botuapi_api_token_company_fk FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+		`CREATE TABLE IF NOT EXISTS botuapi_user (
+			id VARCHAR(40) PRIMARY KEY,
+			company_id VARCHAR(40) NOT NULL,
+			name VARCHAR(160) NOT NULL,
+			email VARCHAR(254) NOT NULL UNIQUE,
+			password_hash VARBINARY(255) NOT NULL,
+			role VARCHAR(24) NOT NULL DEFAULT 'owner',
+			status VARCHAR(24) NOT NULL DEFAULT 'active',
+			created_at BIGINT NOT NULL,
+			updated_at BIGINT NOT NULL,
+			INDEX botuapi_user_company_idx(company_id),
+			CONSTRAINT botuapi_user_company_fk FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+		`CREATE TABLE IF NOT EXISTS botuapi_web_session (
+			id VARCHAR(40) PRIMARY KEY,
+			user_id VARCHAR(40) NOT NULL,
+			token_hash BINARY(32) NOT NULL UNIQUE,
+			expires_at BIGINT NOT NULL,
+			created_at BIGINT NOT NULL,
+			last_seen_at BIGINT NOT NULL,
+			INDEX botuapi_web_session_expires_idx(expires_at),
+			CONSTRAINT botuapi_web_session_user_fk FOREIGN KEY(user_id) REFERENCES botuapi_user(id) ON DELETE CASCADE
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
 		`CREATE TABLE IF NOT EXISTS botuapi_session (
 			id VARCHAR(40) PRIMARY KEY,
@@ -179,6 +203,38 @@ func (s *Store) GetCompany(ctx context.Context, id string) (Company, error) {
 	company.CreatedAt = time.UnixMilli(created).UTC()
 	company.UpdatedAt = time.UnixMilli(updated).UTC()
 	return company, nil
+}
+
+func (s *Store) ListCompanies(ctx context.Context, limit int) ([]Company, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT c.id,c.name,c.status,COALESCE(sub.plan_id,''),c.created_at,c.updated_at
+		FROM botuapi_company c LEFT JOIN botuapi_subscription sub ON sub.company_id=c.id ORDER BY c.created_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var companies []Company
+	for rows.Next() {
+		var company Company
+		var created, updated int64
+		if err := rows.Scan(&company.ID, &company.Name, &company.Status, &company.PlanID, &created, &updated); err != nil {
+			return nil, err
+		}
+		company.CreatedAt = time.UnixMilli(created).UTC()
+		company.UpdatedAt = time.UnixMilli(updated).UTC()
+		companies = append(companies, company)
+	}
+	return companies, rows.Err()
+}
+
+func (s *Store) SetCompanyStatus(ctx context.Context, id, status string, at time.Time) error {
+	result, err := s.DB.ExecContext(ctx, `UPDATE botuapi_company SET status=?,updated_at=? WHERE id=?`, status, at.UnixMilli(), id)
+	if err != nil {
+		return err
+	}
+	if count, _ := result.RowsAffected(); count == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) CreateAPIToken(ctx context.Context, token APIToken, hash []byte) error {

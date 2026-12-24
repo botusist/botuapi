@@ -21,6 +21,31 @@ CREATE TABLE IF NOT EXISTS botuapi_api_token (
     CONSTRAINT botuapi_api_token_company_fk FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS botuapi_user (
+    id VARCHAR(40) PRIMARY KEY,
+    company_id VARCHAR(40) NOT NULL,
+    name VARCHAR(160) NOT NULL,
+    email VARCHAR(254) NOT NULL UNIQUE,
+    password_hash VARBINARY(255) NOT NULL,
+    role VARCHAR(24) NOT NULL DEFAULT 'owner',
+    status VARCHAR(24) NOT NULL DEFAULT 'active',
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL,
+    INDEX botuapi_user_company_idx(company_id),
+    CONSTRAINT botuapi_user_company_fk FOREIGN KEY(company_id) REFERENCES botuapi_company(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS botuapi_web_session (
+    id VARCHAR(40) PRIMARY KEY,
+    user_id VARCHAR(40) NOT NULL,
+    token_hash BINARY(32) NOT NULL UNIQUE,
+    expires_at BIGINT NOT NULL,
+    created_at BIGINT NOT NULL,
+    last_seen_at BIGINT NOT NULL,
+    INDEX botuapi_web_session_expires_idx(expires_at),
+    CONSTRAINT botuapi_web_session_user_fk FOREIGN KEY(user_id) REFERENCES botuapi_user(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS botuapi_session (
     id VARCHAR(40) PRIMARY KEY,
     company_id VARCHAR(40) NOT NULL,

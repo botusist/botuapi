@@ -24,11 +24,19 @@ go test ./...
 go run ./cmd/botuapi
 ```
 
-O endereço padrão é `:8899`. `GET /healthz` e `GET /readyz` não exigem autenticação; as demais rotas exigem `Authorization: Bearer TOKEN`.
+O endereço padrão é `:8899`. O site e `GET /healthz`, `GET /readyz` e `GET /openapi.yaml` são públicos. A API aceita `Authorization: Bearer TOKEN`; o portal usa uma sessão própria em cookie `HttpOnly`.
 
-## Painel e contrato da API
+## Site, contas e painéis
 
-O painel administrativo incorporado está em `http://127.0.0.1:8899/admin/`. Ele usa os mesmos endpoints e escopos da API; o token informado fica somente em `sessionStorage` e é removido ao fechar a sessão do navegador. Os arquivos HTML, JavaScript e CSS são incluídos no binário com `go:embed`, sem dependências externas em runtime.
+O binário entrega toda a experiência web, sem CDN ou dependência externa em runtime:
+
+- `/`: site público responsivo;
+- `/cadastro/`: cria atomicamente empresa, assinatura Starter e proprietário;
+- `/entrar/`: autenticação do cliente com senha bcrypt;
+- `/app/`: portal da empresa para sessões, consumo, mensagens, webhooks, auditoria e tokens;
+- `/admin/`: console da plataforma para listar, criar, suspender ou reativar empresas e alterar planos.
+
+A sessão do cliente dura até sete dias e usa cookie `HttpOnly`, `SameSite=Strict` e `Secure` sob HTTPS. O console administrativo exige o token de `BOTUAPI_API_TOKEN`, mantido somente em `sessionStorage` do navegador. Os arquivos HTML, JavaScript e CSS são incluídos no binário com `go:embed`.
 
 O contrato OpenAPI 3.1 está disponível sem autenticação em `GET /openapi.yaml`. Para recompilar o Tailwind e validar o contrato durante o desenvolvimento, use Node.js 22:
 
@@ -49,6 +57,8 @@ curl http://127.0.0.1:8899/readyz
 ```
 
 O token de `BOTUAPI_API_TOKEN` é cadastrado apenas pelo SHA-256 como token bootstrap da empresa principal. Tokens adicionais são exibidos uma única vez na criação e podem receber os escopos `sessions:read`, `sessions:write`, `messages:send`, `messages:read`, `webhooks:read`, `webhooks:write`, `billing:read`, `audit:read` e `tokens:write`.
+
+No Laragon com MySQL 8.4 e usuário root local sem senha, o DSN de desenvolvimento é `root:@tcp(127.0.0.1:3306)/botuapi?parseTime=true&charset=utf8mb4&collation=utf8mb4_unicode_ci`. Use credenciais exclusivas e senha forte fora do ambiente local.
 
 ## Empresas e tokens
 

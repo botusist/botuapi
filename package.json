@@ -2,8 +2,8 @@
   "name": "botuapi-admin",
   "private": true,
   "scripts": {
-    "build:css": "tailwindcss -i internal/admin/src/input.css -o internal/admin/dist/styles.css --minify",
-    "lint:openapi": "redocly lint internal/apidocs/openapi.yaml --extends=minimal"
+    "build:css": "tailwindcss -i internal/site/src/input.css -o internal/site/dist/assets/styles.css --minify",
+    "lint:openapi": "redocly lint internal/apidocs/openapi.yaml"
   },
   "devDependencies": {
     "@tailwindcss/cli": "4.3.5",

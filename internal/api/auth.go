@@ -13,6 +13,7 @@ type principalContextKey struct{}
 
 type principal struct {
 	appstore.APIToken
+	User *appstore.User
 }
 
 func principalFrom(ctx context.Context) principal {

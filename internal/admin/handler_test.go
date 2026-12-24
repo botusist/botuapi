@@ -17,7 +17,7 @@ func TestHandlerServesEmbeddedPanelWithSecurityHeaders(t *testing.T) {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "BotuAPI Admin") || !strings.Contains(body, "/admin/app.js") {
+	if !strings.Contains(body, "BotuAPI") || !strings.Contains(body, "/admin/app.js") {
 		t.Fatalf("unexpected panel document: %q", body)
 	}
 	if strings.Contains(body, "onclick=") || strings.Contains(body, "http://") || strings.Contains(body, "https://") {

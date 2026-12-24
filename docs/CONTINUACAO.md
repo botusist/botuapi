@@ -24,6 +24,8 @@ Atualizado em 24/12/2026 (America/Sao_Paulo).
 - Em 24/12/2026 foram implementados planos, assinatura por empresa, cotas mensais atômicas, limite de sessões, consulta de consumo e auditoria persistente.
 - Em 24/12/2026 foram adicionados painel administrativo incorporado, Tailwind compilado localmente e contrato OpenAPI 3.1 validado no CI.
 - Em 24/12/2026 foram adicionados backup e restauração consistentes do MySQL e do volume de credenciais, com checksum e confirmação explícita.
+- Em 24/12/2026 foram adicionados site público, cadastro/login com bcrypt e cookie `HttpOnly`, portal do cliente e console administrativo da plataforma.
+- A suíte completa passou no MySQL 8.4.3 do Laragon com `utf8mb4_unicode_ci`; cadastro, suspensão, reativação, login e troca de plano foram validados por HTTP.
 
 ## Correção necessária para os botões
 
