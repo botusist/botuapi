@@ -27,8 +27,8 @@ jobs:
     env:
       BOTUAPI_TEST_MYSQL_DSN: root:root-test-password@tcp(127.0.0.1:3306)/botuapi_test?parseTime=true&charset=utf8mb4
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: 1.27.5
           cache: true
