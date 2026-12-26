@@ -22,6 +22,7 @@ import (
 	"github.com/botuapi/server/internal/session"
 	"github.com/botuapi/server/internal/site"
 	appstore "github.com/botuapi/server/internal/store"
+	"github.com/botuapi/server/internal/webhook"
 )
 
 type Server struct {
@@ -69,6 +70,7 @@ func New(manager *session.Manager, appDB, credentialDB *sql.DB, store *appstore.
 	mux.HandleFunc("POST /api/v1/sessions", server.createSession)
 	mux.HandleFunc("GET /api/v1/sessions", server.listSessions)
 	mux.HandleFunc("GET /api/v1/sessions/{id}", server.getSession)
+	mux.HandleFunc("PATCH /api/v1/sessions/{id}", server.updateSession)
 	mux.HandleFunc("GET /api/v1/sessions/{id}/qr", server.getQR)
 	mux.HandleFunc("GET /api/v1/sessions/{id}/capabilities", server.capabilities)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/connect", server.connect)
@@ -178,6 +180,51 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.authorizeCompany(w, r, item.CompanyID) {
+		return
+	}
+	writeJSON(w, http.StatusOK, item)
+}
+
+type updateSessionRequest struct {
+	Name       *string `json:"name"`
+	WebhookURL *string `json:"webhook_url"`
+}
+
+func (s *Server) updateSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !s.requireSession(w, r, "sessions:write", id) {
+		return
+	}
+	var request updateSessionRequest
+	if !decode(w, r, &request) {
+		return
+	}
+	if request.Name == nil && request.WebhookURL == nil {
+		problem(w, http.StatusUnprocessableEntity, "invalid_session", "informe name ou webhook_url")
+		return
+	}
+	item, err := s.store.GetSession(r.Context(), id)
+	if err != nil {
+		s.handleError(w, err)
+		return
+	}
+	if request.Name != nil {
+		item.Name = strings.TrimSpace(*request.Name)
+		if item.Name == "" || utf8.RuneCountInString(item.Name) > 160 {
+			problem(w, http.StatusUnprocessableEntity, "invalid_session", "nome deve ter entre 1 e 160 caracteres")
+			return
+		}
+	}
+	if request.WebhookURL != nil {
+		item.WebhookURL = strings.TrimSpace(*request.WebhookURL)
+		if err := webhook.ValidateURL(r.Context(), item.WebhookURL); err != nil {
+			problem(w, http.StatusUnprocessableEntity, "invalid_webhook", err.Error())
+			return
+		}
+	}
+	item.UpdatedAt = time.Now().UTC()
+	if err := s.store.UpdateSession(r.Context(), id, item.Name, item.WebhookURL, item.UpdatedAt); err != nil {
+		s.handleError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, item)

@@ -33,6 +33,14 @@ func TestSessionLifecycle(t *testing.T) {
 	if loaded.Name != created.Name || loaded.State != created.State {
 		t.Fatalf("unexpected session: %+v", loaded)
 	}
+	updatedAt := now.Add(time.Minute)
+	if err := store.UpdateSession(context.Background(), created.ID, "Teste editado", "https://example.com/webhook", updatedAt); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = store.GetSession(context.Background(), created.ID)
+	if err != nil || loaded.Name != "Teste editado" || loaded.WebhookURL != "https://example.com/webhook" || !loaded.UpdatedAt.Equal(updatedAt.Truncate(time.Millisecond)) {
+		t.Fatalf("session update not persisted: %+v, %v", loaded, err)
+	}
 	if err := store.SetState(context.Background(), created.ID, "connected", ""); err != nil {
 		t.Fatal(err)
 	}

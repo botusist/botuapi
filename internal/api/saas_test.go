@@ -33,8 +33,23 @@ func TestSaaSCompanyTokenAndRateLimitFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := New(nil, db, db, store, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	now := time.Now().UTC()
+	if err := store.CreateSession(context.Background(), appstore.Session{
+		ID: "ses_webhook", CompanyID: appstore.DefaultCompanyID, Name: "Webhook", WebhookURL: "https://example.com/hook",
+		State: "created", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	response := performRequest(t, handler, http.MethodPatch, "/api/v1/sessions/ses_webhook", bootstrap, `{"webhook_url":""}`)
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte(`"name":"Webhook"`)) {
+		t.Fatalf("update session webhook returned %d: %s", response.Code, response.Body.String())
+	}
+	updatedSession, err := store.GetSession(context.Background(), "ses_webhook")
+	if err != nil || updatedSession.WebhookURL != "" {
+		t.Fatalf("webhook was not cleared: %+v, %v", updatedSession, err)
+	}
 
-	response := performRequest(t, handler, http.MethodGet, "/api/v1/company", "", "")
+	response = performRequest(t, handler, http.MethodGet, "/api/v1/company", "", "")
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("request without token returned %d", response.Code)
 	}

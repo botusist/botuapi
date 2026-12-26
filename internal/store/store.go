@@ -306,6 +306,21 @@ func (s *Store) ListSessionsByCompany(ctx context.Context, companyID string) ([]
 	return sessions, rows.Err()
 }
 
+func (s *Store) UpdateSession(ctx context.Context, id, name, webhookURL string, updatedAt time.Time) error {
+	result, err := s.DB.ExecContext(ctx, `UPDATE botuapi_session
+		SET name = ?, webhook_url = ?, updated_at = ? WHERE id = ?`,
+		name, webhookURL, updatedAt.UTC().UnixMilli(), id)
+	if err != nil {
+		return err
+	}
+	if count, _ := result.RowsAffected(); count == 0 {
+		if _, getErr := s.GetSession(ctx, id); getErr != nil {
+			return getErr
+		}
+	}
+	return nil
+}
+
 type scanner interface{ Scan(...any) error }
 
 func scanSession(row scanner) (Session, error) {

@@ -136,6 +136,12 @@ paths:
       requestBody: {required: true, content: {application/json: {schema: {type: object, required: [name], properties: {name: {type: string}, webhook_url: {type: string, format: uri}}}, example: {name: WhatsApp principal, webhook_url: 'https://app.acme.com/webhooks/botuapi'}}}}
       responses: {'201': {description: Criada, content: {application/json: {schema: {$ref: '#/components/schemas/Session'}}}}, '402': {$ref: '#/components/responses/Problem'}}
   /api/v1/sessions/{id}:
+    patch:
+      tags: [Sessões]
+      summary: Editar nome ou webhook da sessão
+      parameters: [{$ref: '#/components/parameters/SessionID'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, minProperties: 1, properties: {name: {type: string, minLength: 1, maxLength: 160}, webhook_url: {type: string, format: uri, description: Envie uma string vazia para desativar o webhook.}}}, example: {webhook_url: 'https://app.acme.com/webhooks/botuapi'}}}}
+      responses: {'200': {description: Sessão atualizada, content: {application/json: {schema: {$ref: '#/components/schemas/Session'}}}}, '404': {$ref: '#/components/responses/Problem'}, '422': {$ref: '#/components/responses/Problem'}}
     get: {tags: [Sessões], summary: Consultar sessão, parameters: [{$ref: '#/components/parameters/SessionID'}], responses: {'200': {description: Sessão, content: {application/json: {schema: {$ref: '#/components/schemas/Session'}}}}, '404': {$ref: '#/components/responses/Problem'}}}
     delete: {tags: [Sessões], summary: Excluir sessão, parameters: [{$ref: '#/components/parameters/SessionID'}, {name: confirm, in: query, required: true, schema: {type: boolean}}], responses: {'204': {description: Excluída}, '409': {$ref: '#/components/responses/Problem'}}}
   /api/v1/sessions/{id}/qr:
