@@ -230,3 +230,5 @@ Para concluir a etapa 1 ainda são necessários um número autorizado e aparelho
 ## Limites desta entrega
 
 Ainda não foram implementados adaptador Automa nem fila assíncrona de saída. A mídia ainda requer homologação em aparelho real. O rate limit atual é por instância; uma implantação horizontal deverá movê-lo para armazenamento compartilhado. Os scripts de backup e restauração estão disponíveis, mas o agendamento e a retenção externa dependem do ambiente de implantação.
+
+Se este script te ajudou? Faça uma Doação para chave pix: botusist@gmail.com
