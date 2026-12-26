@@ -3,6 +3,7 @@ set -Eeuo pipefail
 
 APP_DIR=${BOTUAPI_INSTALL_DIR:-/opt/botuapi}
 ENV_FILE="$APP_DIR/.env"
+COMPOSE_DIR="$APP_DIR/deploy"
 COMPOSE_FILE="$APP_DIR/deploy/compose.production.yaml"
 
 die() {
@@ -20,7 +21,7 @@ source "$ENV_FILE"
 set +a
 
 compose() {
-  docker compose --project-directory "$APP_DIR" --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
+  docker compose --project-directory "$COMPOSE_DIR" --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
 }
 
 show_credentials() {

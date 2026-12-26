@@ -45,7 +45,8 @@ jobs:
       - run: sh -n scripts/backup.sh scripts/build.sh scripts/restore.sh
       - run: bash -n scripts/install-ubuntu.sh scripts/botuapi-ctl.sh
       - run: docker compose --env-file .env.example config --quiet
-      - run: docker compose --env-file deploy/.env.production.example -f deploy/compose.production.yaml config --quiet
+      - run: docker compose --project-directory deploy --env-file deploy/.env.production.example -f deploy/compose.production.yaml config --quiet
+      - run: docker compose --project-directory deploy --env-file deploy/.env.production.example -f deploy/compose.production.yaml build botuapi
       - run: go test ./...
       - run: go vet ./...
       - run: CGO_ENABLED=0 go build -trimpath ./cmd/botuapi

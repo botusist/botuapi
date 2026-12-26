@@ -6,6 +6,7 @@ readonly APP_DIR=${BOTUAPI_INSTALL_DIR:-/opt/botuapi}
 readonly REPO_URL=${BOTUAPI_REPO_URL:-https://github.com/botusist/botuapi.git}
 readonly REPO_BRANCH=${BOTUAPI_BRANCH:-main}
 readonly ENV_FILE="$APP_DIR/.env"
+readonly COMPOSE_DIR="$APP_DIR/deploy"
 readonly COMPOSE_FILE="$APP_DIR/deploy/compose.production.yaml"
 
 DOMAIN=${BOTUAPI_DOMAIN:-}
@@ -20,7 +21,7 @@ on_error() {
   local line=$1
   printf '\n\033[1;31mA instalacao falhou na linha %s.\033[0m\n' "$line" >&2
   if command -v docker >/dev/null 2>&1 && [[ -f $COMPOSE_FILE && -f $ENV_FILE ]]; then
-    docker compose --project-directory "$APP_DIR" --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps >&2 || true
+    docker compose --project-directory "$COMPOSE_DIR" --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps >&2 || true
   fi
 }
 trap 'on_error $LINENO' ERR
@@ -52,7 +53,7 @@ random_hex() {
 }
 
 compose() {
-  docker compose --project-directory "$APP_DIR" --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
+  docker compose --project-directory "$COMPOSE_DIR" --env-file "$ENV_FILE" -f "$COMPOSE_FILE" "$@"
 }
 
 set_env_value() {
