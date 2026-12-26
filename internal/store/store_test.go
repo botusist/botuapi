@@ -217,10 +217,31 @@ func TestPlansQuotasAndAudit(t *testing.T) {
 	if err != nil || len(plans) != 3 {
 		t.Fatalf("plans: %+v, %v", plans, err)
 	}
+	custom := Plan{ID: "growth", Name: "Growth", MaxSessions: 25, MessagesPerMonth: 75000, MediaBytesPerMonth: 20 << 30}
+	if err := store.CreatePlan(ctx, custom, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	custom.Name, custom.MaxSessions = "Growth Plus", 30
+	if err := store.UpdatePlan(ctx, custom); err != nil {
+		t.Fatal(err)
+	}
+	loadedPlan, err := store.GetPlan(ctx, custom.ID)
+	if err != nil || loadedPlan.Name != "Growth Plus" || loadedPlan.MaxSessions != 30 {
+		t.Fatalf("updated plan: %+v, %v", loadedPlan, err)
+	}
+	if err := store.DeletePlan(ctx, custom.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetPlan(ctx, custom.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deleted plan still exists: %v", err)
+	}
 	now := time.Now().UTC()
 	company := Company{ID: "cmp_quota", Name: "Quota", Status: "active", CreatedAt: now, UpdatedAt: now}
 	if err := store.CreateCompany(ctx, company); err != nil {
 		t.Fatal(err)
+	}
+	if err := store.DeletePlan(ctx, "starter"); !errors.Is(err, ErrPlanInUse) {
+		t.Fatalf("plan in use was deleted: %v", err)
 	}
 	if _, err := db.Exec(`UPDATE botuapi_plan SET messages_per_month=2,media_bytes_per_month=10 WHERE id='starter'`); err != nil {
 		t.Fatal(err)

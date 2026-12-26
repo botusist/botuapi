@@ -34,7 +34,7 @@ O binário entrega toda a experiência web, sem CDN ou dependência externa em r
 - `/cadastro/`: cria atomicamente empresa, assinatura Starter e proprietário;
 - `/entrar/`: autenticação do cliente com senha bcrypt;
 - `/app/`: portal da empresa para sessões, consumo, mensagens, webhooks, auditoria e tokens;
-- `/admin/`: console da plataforma para listar, criar, suspender ou reativar empresas e alterar planos.
+- `/admin/`: console da plataforma para criar, editar, suspender, reativar ou excluir empresas, além de gerenciar assinaturas e o CRUD do catálogo de planos.
 
 A sessão do cliente dura até sete dias e usa cookie `HttpOnly`, `SameSite=Strict` e `Secure` sob HTTPS. O console administrativo exige o token de `BOTUAPI_API_TOKEN`, mantido somente em `sessionStorage` do navegador. Os arquivos HTML, JavaScript e CSS são incluídos no binário com `go:embed`.
 
@@ -113,7 +113,7 @@ Sessões são gravadas com `company_id`; listagem, consulta, QR, ações e envio
 
 ## Planos, cotas e auditoria
 
-Novas empresas iniciam no plano `starter`; a empresa bootstrap usa `business`. O catálogo está em `GET /api/v1/plans` e o consumo mensal da empresa autenticada em `GET /api/v1/usage`. O token de plataforma altera uma assinatura com `PUT /api/v1/companies/{id}/subscription` e corpo `{"plan_id":"professional"}`.
+Novas empresas iniciam no plano `starter`; a empresa bootstrap usa `business`. O catálogo pode ser listado, criado, consultado, atualizado e excluído em `/api/v1/plans`; as mutações exigem `platform:admin` e um plano com assinaturas vinculadas não pode ser excluído. O consumo mensal da empresa autenticada está em `GET /api/v1/usage`. O token de plataforma altera uma assinatura com `PUT /api/v1/companies/{id}/subscription` e corpo `{"plan_id":"professional"}`.
 
 As cotas são reservadas atomicamente antes do envio e cobrem quantidade de mensagens, bytes de mídia e sessões simultâneas. Um envio que falha antes de ser aceito devolve a reserva. Excesso de cota retorna HTTP 402 com `quota_exceeded`.
 

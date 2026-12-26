@@ -70,11 +70,17 @@ paths:
   /api/v1/companies/{id}:
     patch:
       tags: [Empresas]
-      summary: Suspender ou reativar empresa
+      summary: Editar empresa
       description: Requer platform:admin.
       parameters: [{$ref: '#/components/parameters/CompanyID'}]
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [status], properties: {status: {type: string, enum: [active, suspended]}}}}}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, minProperties: 1, properties: {name: {type: string, minLength: 1, maxLength: 160}, status: {type: string, enum: [active, suspended]}}}}}}
       responses: {'200': {description: Empresa atualizada, content: {application/json: {schema: {$ref: '#/components/schemas/Company'}}}}, '404': {$ref: '#/components/responses/Problem'}}
+    delete:
+      tags: [Empresas]
+      summary: Excluir empresa e dados vinculados
+      description: Requer platform:admin. A empresa principal é protegida.
+      parameters: [{$ref: '#/components/parameters/CompanyID'}, {name: confirm, in: query, required: true, schema: {type: boolean, const: true}}]
+      responses: {'204': {description: Empresa excluída}, '404': {$ref: '#/components/responses/Problem'}, '409': {$ref: '#/components/responses/Problem'}}
   /api/v1/companies/{id}/tokens:
     post:
       tags: [Empresas]
@@ -94,10 +100,26 @@ paths:
       summary: Alterar plano
       description: Requer platform:admin.
       parameters: [{$ref: '#/components/parameters/CompanyID'}]
-      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [plan_id], properties: {plan_id: {type: string, enum: [starter, professional, business]}}}}}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [plan_id], properties: {plan_id: {type: string}}}}}}
       responses: {'200': {description: Consumo e plano, content: {application/json: {schema: {$ref: '#/components/schemas/Usage'}}}}, '422': {$ref: '#/components/responses/Problem'}}
   /api/v1/plans:
     get: {tags: [Cobrança], summary: Listar planos, responses: {'200': {$ref: '#/components/responses/DataList'}}}
+    post:
+      tags: [Cobrança]
+      summary: Criar plano
+      description: Requer platform:admin.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreatePlan'}, example: {id: growth, name: Growth, max_sessions: 20, messages_per_month: 75000, media_bytes_per_month: 21474836480}}}}
+      responses: {'201': {description: Plano criado, content: {application/json: {schema: {$ref: '#/components/schemas/Plan'}}}}, '409': {$ref: '#/components/responses/Problem'}, '422': {$ref: '#/components/responses/Problem'}}
+  /api/v1/plans/{id}:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    get: {tags: [Cobrança], summary: Consultar plano, responses: {'200': {description: Plano, content: {application/json: {schema: {$ref: '#/components/schemas/Plan'}}}}, '404': {$ref: '#/components/responses/Problem'}}}
+    put:
+      tags: [Cobrança]
+      summary: Atualizar plano
+      description: Requer platform:admin. O ID do plano não é alterado.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UpdatePlan'}}}}
+      responses: {'200': {description: Plano atualizado, content: {application/json: {schema: {$ref: '#/components/schemas/Plan'}}}}, '404': {$ref: '#/components/responses/Problem'}, '422': {$ref: '#/components/responses/Problem'}}
+    delete: {tags: [Cobrança], summary: Excluir plano, description: 'Requer platform:admin. Planos com assinaturas vinculadas não podem ser excluídos.', responses: {'204': {description: Plano excluído}, '404': {$ref: '#/components/responses/Problem'}, '409': {$ref: '#/components/responses/Problem'}}}
   /api/v1/usage:
     get: {tags: [Cobrança], summary: Consumo mensal, responses: {'200': {description: Consumo, content: {application/json: {schema: {$ref: '#/components/schemas/Usage'}}}}}}
   /api/v1/audit:
@@ -243,5 +265,7 @@ components:
     ListRequest: {type: object, required: [session_id, to, title, text, button_text, sections], properties: {session_id: {type: string}, to: {type: string, pattern: '^[1-9][0-9]{7,14}$'}, title: {type: string}, text: {type: string}, button_text: {type: string}, footer: {type: string}, sections: {type: array, minItems: 1, items: {$ref: '#/components/schemas/ListSection'}}}}
     SendResult: {type: object, properties: {request_id: {type: string}, id: {type: string}, timestamp: {type: string, format: date-time}, state: {type: string}}}
     Message: {type: object, properties: {id: {type: string}, session_id: {type: string}, message_type: {type: string}, to: {type: string}, provider_message_id: {type: string}, status: {type: string}, created_at: {type: string, format: date-time}, delivered_at: {type: string, format: date-time}, read_at: {type: string, format: date-time}}}
-    Plan: {type: object, properties: {id: {type: string}, name: {type: string}, max_sessions: {type: integer}, messages_per_month: {type: integer}, media_bytes_per_month: {type: integer}}}
+    Plan: {type: object, required: [id, name, max_sessions, messages_per_month, media_bytes_per_month], properties: {id: {type: string}, name: {type: string}, max_sessions: {type: integer}, messages_per_month: {type: integer}, media_bytes_per_month: {type: integer}}}
+    CreatePlan: {allOf: [{$ref: '#/components/schemas/UpdatePlan'}, {type: object, required: [id], properties: {id: {type: string, pattern: '^[a-z][a-z0-9_-]{1,39}$'}}}]}
+    UpdatePlan: {type: object, required: [name, max_sessions, messages_per_month, media_bytes_per_month], properties: {name: {type: string, minLength: 1, maxLength: 120}, max_sessions: {type: integer, minimum: 1}, messages_per_month: {type: integer, minimum: 1}, media_bytes_per_month: {type: integer, minimum: 1}}}
     Usage: {type: object, properties: {company_id: {type: string}, period_start: {type: string, format: date-time}, period_end: {type: string, format: date-time}, message_count: {type: integer}, media_bytes: {type: integer}, plan: {$ref: '#/components/schemas/Plan'}}}

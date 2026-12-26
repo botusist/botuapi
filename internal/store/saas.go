@@ -237,6 +237,30 @@ func (s *Store) SetCompanyStatus(ctx context.Context, id, status string, at time
 	return nil
 }
 
+func (s *Store) UpdateCompany(ctx context.Context, id, name, status string, at time.Time) error {
+	result, err := s.DB.ExecContext(ctx, `UPDATE botuapi_company SET name=?,status=?,updated_at=? WHERE id=?`, name, status, at.UTC().UnixMilli(), id)
+	if err != nil {
+		return err
+	}
+	if count, _ := result.RowsAffected(); count == 0 {
+		if _, lookupErr := s.GetCompany(ctx, id); lookupErr != nil {
+			return lookupErr
+		}
+	}
+	return nil
+}
+
+func (s *Store) DeleteCompany(ctx context.Context, id string) error {
+	result, err := s.DB.ExecContext(ctx, `DELETE FROM botuapi_company WHERE id=?`, id)
+	if err != nil {
+		return err
+	}
+	if count, _ := result.RowsAffected(); count == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) CreateAPIToken(ctx context.Context, token APIToken, hash []byte) error {
 	scopes, err := json.Marshal(token.Scopes)
 	if err != nil {

@@ -120,9 +120,21 @@ func TestPlatformCompanyAdministration(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), companyID) {
 		t.Fatalf("list companies returned %d: %s", response.Code, response.Body.String())
 	}
-	response = performRequest(t, handler, http.MethodPatch, "/api/v1/companies/"+companyID, bootstrap, `{"status":"suspended"}`)
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "suspended") {
-		t.Fatalf("suspend company returned %d: %s", response.Code, response.Body.String())
+	response = performRequest(t, handler, http.MethodPatch, "/api/v1/companies/"+companyID, bootstrap, `{"name":"Cliente editado","status":"suspended"}`)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "Cliente editado") || !strings.Contains(response.Body.String(), "suspended") {
+		t.Fatalf("update company returned %d: %s", response.Code, response.Body.String())
+	}
+	response = performRequest(t, handler, http.MethodDelete, "/api/v1/companies/"+companyID, bootstrap, "")
+	if response.Code != http.StatusConflict {
+		t.Fatalf("delete without confirmation returned %d: %s", response.Code, response.Body.String())
+	}
+	response = performRequest(t, handler, http.MethodDelete, "/api/v1/companies/"+companyID+"?confirm=true", bootstrap, "")
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("delete company returned %d: %s", response.Code, response.Body.String())
+	}
+	response = performRequest(t, handler, http.MethodGet, "/api/v1/companies", bootstrap, "")
+	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), companyID) {
+		t.Fatalf("deleted company still listed: %d: %s", response.Code, response.Body.String())
 	}
 }
 

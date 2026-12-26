@@ -67,6 +67,26 @@ func TestSaaSCompanyTokenAndRateLimitFlow(t *testing.T) {
 	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte("professional")) {
 		t.Fatalf("plans returned %d: %s", response.Code, response.Body.String())
 	}
+	response = performRequest(t, handler, http.MethodPost, "/api/v1/plans", bootstrap, `{"id":"growth","name":"Growth","max_sessions":20,"messages_per_month":75000,"media_bytes_per_month":21474836480}`)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create plan returned %d: %s", response.Code, response.Body.String())
+	}
+	response = performRequest(t, handler, http.MethodPut, "/api/v1/plans/growth", bootstrap, `{"name":"Growth Plus","max_sessions":25,"messages_per_month":90000,"media_bytes_per_month":32212254720}`)
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte("Growth Plus")) {
+		t.Fatalf("update plan returned %d: %s", response.Code, response.Body.String())
+	}
+	response = performRequest(t, handler, http.MethodGet, "/api/v1/plans/growth", bootstrap, "")
+	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte("Growth Plus")) {
+		t.Fatalf("get plan returned %d: %s", response.Code, response.Body.String())
+	}
+	response = performRequest(t, handler, http.MethodDelete, "/api/v1/plans/growth", bootstrap, "")
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("delete plan returned %d: %s", response.Code, response.Body.String())
+	}
+	response = performRequest(t, handler, http.MethodDelete, "/api/v1/plans/business", bootstrap, "")
+	if response.Code != http.StatusConflict {
+		t.Fatalf("delete subscribed plan returned %d: %s", response.Code, response.Body.String())
+	}
 	response = performRequest(t, handler, http.MethodGet, "/api/v1/usage", bootstrap, "")
 	if response.Code != http.StatusOK || !bytes.Contains(response.Body.Bytes(), []byte("business")) {
 		t.Fatalf("usage returned %d: %s", response.Code, response.Body.String())

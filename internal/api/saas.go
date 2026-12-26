@@ -76,29 +76,18 @@ func (s *Server) listCompanies(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"data": items})
 }
 
-type updateCompanyStatusRequest struct {
-	Status string `json:"status"`
+type updateCompanyRequest struct {
+	Name   *string `json:"name"`
+	Status *string `json:"status"`
 }
 
-func (s *Server) updateCompanyStatus(w http.ResponseWriter, r *http.Request) {
+func (s *Server) updateCompany(w http.ResponseWriter, r *http.Request) {
 	if !s.requireScope(w, r, "platform:admin") {
 		return
 	}
 	companyID := r.PathValue("id")
-	if companyID == appstore.DefaultCompanyID {
-		problem(w, http.StatusConflict, "protected_company", "a empresa principal nao pode ser suspensa")
-		return
-	}
-	var request updateCompanyStatusRequest
+	var request updateCompanyRequest
 	if !decode(w, r, &request) {
-		return
-	}
-	if request.Status != "active" && request.Status != "suspended" {
-		problem(w, http.StatusUnprocessableEntity, "invalid_status", "status deve ser active ou suspended")
-		return
-	}
-	if err := s.store.SetCompanyStatus(r.Context(), companyID, request.Status, time.Now().UTC()); err != nil {
-		s.handleError(w, err)
 		return
 	}
 	company, err := s.store.GetCompany(r.Context(), companyID)
@@ -106,7 +95,76 @@ func (s *Server) updateCompanyStatus(w http.ResponseWriter, r *http.Request) {
 		s.handleError(w, err)
 		return
 	}
+	if request.Name == nil && request.Status == nil {
+		problem(w, http.StatusUnprocessableEntity, "invalid_company", "informe name ou status")
+		return
+	}
+	name, status := company.Name, company.Status
+	if request.Name != nil {
+		name = strings.TrimSpace(*request.Name)
+	}
+	if name == "" || len(name) > 160 {
+		problem(w, http.StatusUnprocessableEntity, "invalid_company", "name deve conter de 1 a 160 caracteres")
+		return
+	}
+	if request.Status != nil {
+		status = *request.Status
+	}
+	if status != "active" && status != "suspended" {
+		problem(w, http.StatusUnprocessableEntity, "invalid_status", "status deve ser active ou suspended")
+		return
+	}
+	if companyID == appstore.DefaultCompanyID && status != "active" {
+		problem(w, http.StatusConflict, "protected_company", "a empresa principal nao pode ser suspensa")
+		return
+	}
+	if err := s.store.UpdateCompany(r.Context(), companyID, name, status, time.Now().UTC()); err != nil {
+		s.handleError(w, err)
+		return
+	}
+	company, err = s.store.GetCompany(r.Context(), companyID)
+	if err != nil {
+		s.handleError(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, company)
+}
+
+func (s *Server) deleteCompany(w http.ResponseWriter, r *http.Request) {
+	if !s.requireScope(w, r, "platform:admin") {
+		return
+	}
+	companyID := r.PathValue("id")
+	if companyID == appstore.DefaultCompanyID {
+		problem(w, http.StatusConflict, "protected_company", "a empresa principal nao pode ser excluida")
+		return
+	}
+	if r.URL.Query().Get("confirm") != "true" {
+		problem(w, http.StatusConflict, "confirmation_required", "use ?confirm=true para excluir a empresa e todos os dados vinculados")
+		return
+	}
+	if _, err := s.store.GetCompany(r.Context(), companyID); err != nil {
+		s.handleError(w, err)
+		return
+	}
+	if s.manager != nil {
+		sessions, err := s.manager.List(r.Context(), companyID)
+		if err != nil {
+			s.internal(w, err)
+			return
+		}
+		for _, item := range sessions {
+			if err := s.manager.Delete(r.Context(), item.ID); err != nil {
+				s.handleError(w, err)
+				return
+			}
+		}
+	}
+	if err := s.store.DeleteCompany(r.Context(), companyID); err != nil {
+		s.handleError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type createTokenRequest struct {

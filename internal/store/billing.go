@@ -8,7 +8,10 @@ import (
 	"time"
 )
 
-var ErrQuotaExceeded = errors.New("cota do plano excedida")
+var (
+	ErrQuotaExceeded = errors.New("cota do plano excedida")
+	ErrPlanInUse     = errors.New("plano possui assinaturas vinculadas")
+)
 
 type Plan struct {
 	ID                 string `json:"id"`
@@ -55,18 +58,78 @@ var defaultPlans = []Plan{
 
 func (s *Store) seedPlansAndDefaultSubscription(ctx context.Context) error {
 	now := time.Now().UTC()
-	for _, plan := range defaultPlans {
-		query := `INSERT OR IGNORE INTO botuapi_plan(id, name, max_sessions, messages_per_month, media_bytes_per_month, created_at) VALUES (?, ?, ?, ?, ?, ?)`
-		if s.Dialect == "mysql" {
-			query = `INSERT INTO botuapi_plan(id, name, max_sessions, messages_per_month, media_bytes_per_month, created_at)
-				VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE name=VALUES(name), max_sessions=VALUES(max_sessions),
-				messages_per_month=VALUES(messages_per_month), media_bytes_per_month=VALUES(media_bytes_per_month)`
-		}
-		if _, err := s.DB.ExecContext(ctx, query, plan.ID, plan.Name, plan.MaxSessions, plan.MessagesPerMonth, plan.MediaBytesPerMonth, now.UnixMilli()); err != nil {
-			return fmt.Errorf("seed plan %s: %w", plan.ID, err)
+	var planCount int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM botuapi_plan`).Scan(&planCount); err != nil {
+		return fmt.Errorf("count plans: %w", err)
+	}
+	if planCount == 0 {
+		for _, plan := range defaultPlans {
+			if _, err := s.DB.ExecContext(ctx, `INSERT INTO botuapi_plan(id, name, max_sessions, messages_per_month, media_bytes_per_month, created_at) VALUES (?, ?, ?, ?, ?, ?)`, plan.ID, plan.Name, plan.MaxSessions, plan.MessagesPerMonth, plan.MediaBytesPerMonth, now.UnixMilli()); err != nil {
+				return fmt.Errorf("seed plan %s: %w", plan.ID, err)
+			}
 		}
 	}
 	return s.ensureSubscription(ctx, DefaultCompanyID, "business", now)
+}
+
+func (s *Store) CreatePlan(ctx context.Context, plan Plan, now time.Time) error {
+	var exists int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM botuapi_plan WHERE id=?`, plan.ID).Scan(&exists); err != nil {
+		return err
+	}
+	if exists != 0 {
+		return ErrConflict
+	}
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO botuapi_plan(id,name,max_sessions,messages_per_month,media_bytes_per_month,created_at) VALUES (?,?,?,?,?,?)`,
+		plan.ID, plan.Name, plan.MaxSessions, plan.MessagesPerMonth, plan.MediaBytesPerMonth, now.UTC().UnixMilli())
+	if err != nil {
+		if _, lookupErr := s.GetPlan(ctx, plan.ID); lookupErr == nil {
+			return ErrConflict
+		}
+	}
+	return err
+}
+
+func (s *Store) GetPlan(ctx context.Context, id string) (Plan, error) {
+	var plan Plan
+	err := s.DB.QueryRowContext(ctx, `SELECT id,name,max_sessions,messages_per_month,media_bytes_per_month FROM botuapi_plan WHERE id=?`, id).
+		Scan(&plan.ID, &plan.Name, &plan.MaxSessions, &plan.MessagesPerMonth, &plan.MediaBytesPerMonth)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Plan{}, ErrNotFound
+	}
+	return plan, err
+}
+
+func (s *Store) UpdatePlan(ctx context.Context, plan Plan) error {
+	result, err := s.DB.ExecContext(ctx, `UPDATE botuapi_plan SET name=?,max_sessions=?,messages_per_month=?,media_bytes_per_month=? WHERE id=?`,
+		plan.Name, plan.MaxSessions, plan.MessagesPerMonth, plan.MediaBytesPerMonth, plan.ID)
+	if err != nil {
+		return err
+	}
+	if count, _ := result.RowsAffected(); count == 0 {
+		if _, lookupErr := s.GetPlan(ctx, plan.ID); lookupErr != nil {
+			return lookupErr
+		}
+	}
+	return nil
+}
+
+func (s *Store) DeletePlan(ctx context.Context, id string) error {
+	var subscriptions int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM botuapi_subscription WHERE plan_id=?`, id).Scan(&subscriptions); err != nil {
+		return err
+	}
+	if subscriptions != 0 {
+		return ErrPlanInUse
+	}
+	result, err := s.DB.ExecContext(ctx, `DELETE FROM botuapi_plan WHERE id=?`, id)
+	if err != nil {
+		return ErrPlanInUse
+	}
+	if count, _ := result.RowsAffected(); count == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func billingPeriod(now time.Time) (time.Time, time.Time) {
