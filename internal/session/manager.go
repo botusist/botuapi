@@ -389,6 +389,28 @@ func (m *Manager) SendList(ctx context.Context, sessionID, to, title, text, butt
 	return m.send(ctx, sessionID, to, &waE2E.Message{ListMessage: &waE2E.ListMessage{Title: proto.String(title), Description: proto.String(text), ButtonText: proto.String(buttonText), FooterText: proto.String(footer), ListType: waE2E.ListMessage_SINGLE_SELECT.Enum(), Sections: waSections}})
 }
 
+func (m *Manager) SendReaction(ctx context.Context, sessionID, to, messageID, emoji string, fromMe bool) (SendResult, error) {
+	if strings.TrimSpace(messageID) == "" {
+		return SendResult{}, errors.New("message_id e obrigatorio")
+	}
+	if strings.TrimSpace(emoji) == "" {
+		return SendResult{}, errors.New("emoji e obrigatorio")
+	}
+	rt, ok := m.runtime(sessionID)
+	if !ok {
+		return SendResult{}, appstore.ErrNotFound
+	}
+	if !digitsOnly.MatchString(to) {
+		return SendResult{}, errors.New("to deve conter somente DDI+DDD+numero, sem simbolos")
+	}
+	chat := types.NewJID(to, types.DefaultUserServer)
+	sender := chat
+	if fromMe {
+		sender = types.EmptyJID
+	}
+	return m.send(ctx, sessionID, to, rt.client.BuildReaction(chat, sender, types.MessageID(messageID), emoji))
+}
+
 func (m *Manager) send(ctx context.Context, sessionID, to string, message *waE2E.Message) (SendResult, error) {
 	rt, ok := m.runtime(sessionID)
 	if !ok {
@@ -455,7 +477,7 @@ func (m *Manager) handleEvent(sessionID string, rt *runtime, raw any) {
 		_ = m.store.SetState(ctx, sessionID, "revoked", evt.Reason.String())
 		m.publish(sessionID, "session.logged_out", map[string]any{"reason": evt.Reason.String()})
 	case *events.Message:
-		m.handleMessage(sessionID, evt)
+		m.handleMessage(sessionID, rt, evt)
 	case *events.Receipt:
 		eventType := ""
 		if evt.Type == types.ReceiptTypeDelivered {
@@ -486,18 +508,77 @@ func safeJID(client *whatsmeow.Client) string {
 	return client.Store.ID.String()
 }
 
-func (m *Manager) handleMessage(sessionID string, evt *events.Message) {
-	data := map[string]any{"message_id": evt.Info.ID, "from": evt.Info.Sender.String(), "chat": evt.Info.Chat.String(), "timestamp": evt.Info.Timestamp.UTC()}
+func (m *Manager) handleMessage(sessionID string, rt *runtime, evt *events.Message) {
+	sender := webhookSender(context.Background(), rt.client, evt.Info)
+	data := map[string]any{
+		"message_id": evt.Info.ID,
+		"from":       sender.String(),
+		"chat":       evt.Info.Chat.String(),
+		"timestamp":  evt.Info.Timestamp.UTC(),
+		"sender_jid": evt.Info.Sender.String(),
+	}
+	if !evt.Info.SenderAlt.IsEmpty() {
+		data["sender_alt"] = evt.Info.SenderAlt.String()
+	}
 	if text := messageText(evt.Message); text != "" {
 		data["text"] = text
 	}
+	if reaction := messageReaction(context.Background(), rt.client, evt); reaction != nil {
+		data["target_message_id"] = reaction.GetKey().GetID()
+		data["emoji"] = reaction.GetText()
+		data["removed"] = reaction.GetText() == ""
+		m.publish(sessionID, "message.reaction", data)
+		return
+	}
+	if evt.Message.GetEncReactionMessage() != nil {
+		m.logger.Warn("reacao criptografada nao pode ser decifrada", "session_id", sessionID, "message_id", evt.Info.ID)
+		return
+	}
 	if id, kind := selectedID(evt.Message); id != "" {
 		data["button_id"] = id
+		if text := selectedButtonText(evt.Message); text != "" {
+			data["button_text"] = text
+		}
 		data["interaction_type"] = kind
 		m.publish(sessionID, "message.button_clicked", data)
 		return
 	}
 	m.publish(sessionID, "message.received", data)
+}
+
+func messageReaction(ctx context.Context, client *whatsmeow.Client, evt *events.Message) *waE2E.ReactionMessage {
+	if evt == nil || evt.Message == nil {
+		return nil
+	}
+	if reaction := evt.Message.GetReactionMessage(); reaction != nil {
+		return reaction
+	}
+	if evt.Message.GetEncReactionMessage() != nil && client != nil {
+		reaction, err := client.DecryptReaction(ctx, evt)
+		if err == nil {
+			return reaction
+		}
+	}
+	return nil
+}
+
+func webhookSender(ctx context.Context, client *whatsmeow.Client, info types.MessageInfo) types.JID {
+	// WhatsApp may address new direct conversations using an opaque LID
+	// (for example 214...@lid). In message events, whatsmeow exposes the
+	// corresponding phone-number JID in SenderAlt. Webhook consumers need
+	// the PN JID to identify contacts consistently across conversations.
+	if info.Sender.Server == types.HiddenUserServer &&
+		!info.SenderAlt.IsEmpty() &&
+		info.SenderAlt.Server != types.HiddenUserServer {
+		return info.SenderAlt.ToNonAD()
+	}
+	if info.Sender.Server == types.HiddenUserServer && client != nil && client.Store != nil {
+		if alternative, err := client.Store.GetAltJID(ctx, info.Sender); err == nil &&
+			!alternative.IsEmpty() && alternative.Server != types.HiddenUserServer {
+			return alternative.ToNonAD()
+		}
+	}
+	return info.Sender.ToNonAD()
 }
 
 func messageText(message *waE2E.Message) string {
@@ -514,8 +595,19 @@ func selectedID(message *waE2E.Message) (string, string) {
 	if message == nil {
 		return "", ""
 	}
-	if id := message.GetButtonsResponseMessage().GetSelectedButtonID(); id != "" {
+	buttonResponse := message.GetButtonsResponseMessage()
+	if id := strings.TrimSpace(buttonResponse.GetSelectedButtonID()); id != "" {
 		return id, "legacy_button"
+	}
+	if text := strings.TrimSpace(buttonResponse.GetSelectedDisplayText()); text != "" {
+		return text, "legacy_button"
+	}
+	templateResponse := message.GetTemplateButtonReplyMessage()
+	if id := strings.TrimSpace(templateResponse.GetSelectedID()); id != "" {
+		return id, "template_button"
+	}
+	if text := strings.TrimSpace(templateResponse.GetSelectedDisplayText()); text != "" {
+		return text, "template_button"
 	}
 	if id := message.GetListResponseMessage().GetSingleSelectReply().GetSelectedRowID(); id != "" {
 		return id, "list"
@@ -529,11 +621,45 @@ func selectedID(message *waE2E.Message) (string, string) {
 		return "", ""
 	}
 	for _, key := range []string{"id", "button_id", "selected_id", "selectedId"} {
-		if value, ok := params[key].(string); ok && value != "" {
-			return value, flow.GetName()
+		if value, ok := params[key].(string); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value), flow.GetName()
+		}
+	}
+	for _, key := range []string{"display_text", "displayText", "title", "text"} {
+		if value, ok := params[key].(string); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value), flow.GetName()
 		}
 	}
 	return "", ""
+}
+
+func selectedButtonText(message *waE2E.Message) string {
+	if message == nil {
+		return ""
+	}
+	if text := strings.TrimSpace(message.GetButtonsResponseMessage().GetSelectedDisplayText()); text != "" {
+		return text
+	}
+	if text := strings.TrimSpace(message.GetTemplateButtonReplyMessage().GetSelectedDisplayText()); text != "" {
+		return text
+	}
+	if text := strings.TrimSpace(message.GetListResponseMessage().GetTitle()); text != "" {
+		return text
+	}
+	flow := message.GetInteractiveResponseMessage().GetNativeFlowResponseMessage()
+	if flow == nil {
+		return ""
+	}
+	var params map[string]any
+	if json.Unmarshal([]byte(flow.GetParamsJSON()), &params) != nil {
+		return ""
+	}
+	for _, key := range []string{"display_text", "displayText", "title", "text"} {
+		if value, ok := params[key].(string); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
 }
 
 func (m *Manager) publish(sessionID, eventType string, data map[string]any) {

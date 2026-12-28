@@ -176,6 +176,8 @@ paths:
     $ref: '#/components/pathItems/URLButtonsSend'
   /api/v1/messages/list:
     $ref: '#/components/pathItems/ListSend'
+  /api/v1/messages/reaction:
+    $ref: '#/components/pathItems/ReactionSend'
   /api/v1/messages/image:
     $ref: '#/components/pathItems/MediaSend'
   /api/v1/messages/audio:
@@ -240,6 +242,13 @@ components:
         parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
         requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ListRequest'}, example: {session_id: ses_123, to: '5514999999999', title: Catálogo, text: Escolha uma categoria, button_text: Ver opções, footer: Acme, sections: [{title: Atendimento, rows: [{id: vendas, title: Vendas, description: Falar com o time comercial}, {id: suporte, title: Suporte, description: Resolver um problema}]}]}}}}
         responses: {'200': {description: Aceita, content: {application/json: {schema: {$ref: '#/components/schemas/SendResult'}}}}, '409': {$ref: '#/components/responses/Problem'}}
+    ReactionSend:
+      post:
+        tags: [Mensagens]
+        summary: Reagir a uma mensagem
+        parameters: [{$ref: '#/components/parameters/IdempotencyKey'}]
+        requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ReactionRequest'}, example: {session_id: ses_123, to: '5514999999999', message_id: 3EB012345678, emoji: '👍', from_me: false}}}}
+        responses: {'200': {description: Reacao aceita, content: {application/json: {schema: {$ref: '#/components/schemas/SendResult'}}}}, '409': {$ref: '#/components/responses/Problem'}}
     MediaSend:
       post:
         tags: [Mensagens]
@@ -269,6 +278,7 @@ components:
     ButtonsRequest: {type: object, required: [session_id, to, text, buttons], properties: {session_id: {type: string}, to: {type: string, pattern: '^[1-9][0-9]{7,14}$'}, text: {type: string}, footer: {type: string}, buttons: {type: array, minItems: 1, maxItems: 3, items: {$ref: '#/components/schemas/Button'}}}}
     URLButtonsRequest: {type: object, required: [session_id, to, text, buttons], properties: {session_id: {type: string}, to: {type: string, pattern: '^[1-9][0-9]{7,14}$'}, text: {type: string}, footer: {type: string}, buttons: {type: array, minItems: 1, maxItems: 3, items: {$ref: '#/components/schemas/URLButton'}}}}
     ListRequest: {type: object, required: [session_id, to, title, text, button_text, sections], properties: {session_id: {type: string}, to: {type: string, pattern: '^[1-9][0-9]{7,14}$'}, title: {type: string}, text: {type: string}, button_text: {type: string}, footer: {type: string}, sections: {type: array, minItems: 1, items: {$ref: '#/components/schemas/ListSection'}}}}
+    ReactionRequest: {type: object, required: [session_id, to, message_id, emoji], properties: {session_id: {type: string}, to: {type: string, pattern: '^[1-9][0-9]{7,14}$'}, message_id: {type: string}, emoji: {type: string}, from_me: {type: boolean, default: false}}}
     SendResult: {type: object, properties: {request_id: {type: string}, id: {type: string}, timestamp: {type: string, format: date-time}, state: {type: string}}}
     Message: {type: object, properties: {id: {type: string}, session_id: {type: string}, message_type: {type: string}, to: {type: string}, provider_message_id: {type: string}, status: {type: string}, created_at: {type: string, format: date-time}, delivered_at: {type: string, format: date-time}, read_at: {type: string, format: date-time}}}
     Plan: {type: object, required: [id, name, max_sessions, messages_per_month, media_bytes_per_month], properties: {id: {type: string}, name: {type: string}, max_sessions: {type: integer}, messages_per_month: {type: integer}, media_bytes_per_month: {type: integer}}}

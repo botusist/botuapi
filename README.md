@@ -152,7 +152,7 @@ curl -sS http://127.0.0.1:8899/api/v1/sessions/SESSAO/qr \
 
 O campo `png_base64` é um PNG. Se o QR expirar, o consumidor deve consultar novamente; o canal troca o código automaticamente. Se todos os códigos expirarem, chame `connect` outra vez.
 
-## Enviar texto e botões
+## Enviar texto, botões e reações
 
 ```sh
 curl -sS -X POST http://127.0.0.1:8899/api/v1/messages/text \
@@ -162,7 +162,13 @@ curl -sS -X POST http://127.0.0.1:8899/api/v1/messages/text \
 curl -sS -X POST http://127.0.0.1:8899/api/v1/messages/buttons \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"session_id":"SESSAO","to":"5514999999999","text":"Como podemos ajudar?","buttons":[{"id":"vendas","text":"Vendas"},{"id":"suporte","text":"Suporte"}]}'
+
+curl -sS -X POST http://127.0.0.1:8899/api/v1/messages/reaction \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"session_id":"SESSAO","to":"5514999999999","message_id":"3EB012345678","emoji":"👍","from_me":false}'
 ```
+
+Reações recebidas são publicadas no webhook como `message.reaction`, com `target_message_id`, `emoji` e `removed`.
 
 Botões de URL usam `/api/v1/messages/url-buttons` e listas usam `/api/v1/messages/list`; eles são separados para permitir homologação e relatório de compatibilidade independentes.
 

@@ -82,6 +82,7 @@ func New(manager *session.Manager, appDB, credentialDB *sql.DB, store *appstore.
 	mux.HandleFunc("POST /api/v1/messages/buttons", server.sendButtons)
 	mux.HandleFunc("POST /api/v1/messages/url-buttons", server.sendURLButtons)
 	mux.HandleFunc("POST /api/v1/messages/list", server.sendList)
+	mux.HandleFunc("POST /api/v1/messages/reaction", server.sendReaction)
 	mux.HandleFunc("POST /api/v1/messages/image", server.sendImage)
 	mux.HandleFunc("POST /api/v1/messages/audio", server.sendAudio)
 	mux.HandleFunc("POST /api/v1/messages/video", server.sendVideo)
@@ -251,6 +252,7 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 		"quick_reply_buttons": map[string]string{"status": "available", "verification": "device_verified_2026-12-23"},
 		"url_buttons":         map[string]string{"status": "experimental", "verification": "not_device_verified"},
 		"lists":               map[string]string{"status": "experimental", "verification": "not_device_verified"},
+		"reactions":           map[string]string{"status": "available", "verification": "whatsmeow_native"},
 		"media":               map[string]string{"status": "experimental", "types": "image,audio,video,document,sticker", "verification": "not_device_verified"},
 	})
 }
@@ -323,6 +325,13 @@ type listRequest struct {
 	Footer     string                `json:"footer"`
 	Sections   []session.ListSection `json:"sections"`
 }
+type reactionRequest struct {
+	SessionID string `json:"session_id"`
+	To        string `json:"to"`
+	MessageID string `json:"message_id"`
+	Emoji     string `json:"emoji"`
+	FromMe    bool   `json:"from_me"`
+}
 
 func (s *Server) sendText(w http.ResponseWriter, r *http.Request) {
 	var v textRequest
@@ -370,6 +379,18 @@ func (s *Server) sendList(w http.ResponseWriter, r *http.Request) {
 	}
 	s.sendIdempotent(w, r, "list", v.SessionID, v.To, 0, v, func() (session.SendResult, error) {
 		return s.manager.SendList(r.Context(), v.SessionID, v.To, v.Title, v.Text, v.ButtonText, v.Footer, v.Sections)
+	})
+}
+func (s *Server) sendReaction(w http.ResponseWriter, r *http.Request) {
+	var v reactionRequest
+	if !decode(w, r, &v) {
+		return
+	}
+	if !s.requireSession(w, r, "messages:send", v.SessionID) {
+		return
+	}
+	s.sendIdempotent(w, r, "reaction", v.SessionID, v.To, 0, v, func() (session.SendResult, error) {
+		return s.manager.SendReaction(r.Context(), v.SessionID, v.To, v.MessageID, v.Emoji, v.FromMe)
 	})
 }
 
