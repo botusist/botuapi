@@ -96,6 +96,10 @@ func main() {
 	dispatcher.Start(context.Background(), store)
 	defer dispatcher.Stop()
 	manager := session.NewManager(store, container, dispatcher, logger)
+	storePath := strings.TrimPrefix(strings.SplitN(cfg.StoreDSN, "?", 2)[0], "file:")
+	if storePath != "" && storePath != ":memory:" {
+		manager.SetMediaDir(filepath.Join(filepath.Dir(storePath), "incoming-media"))
+	}
 	if err := manager.Restore(ctx); err != nil {
 		cancel()
 		logger.Error("falha ao restaurar sessoes", "error", err)

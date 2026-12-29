@@ -190,6 +190,8 @@ Os uploads usam a criptografia e o armazenamento de mídia do whatsmeow. Os form
 
 Informe `webhook_url` ao criar a sessão. URLs privadas, loopback, credenciais embutidas e redirecionamentos são rejeitados. O corpo contém `event_id`, `type`, `timestamp`, `session_id` e `data`, sem credenciais de sessão. A assinatura está em:
 
+Imagens recebidas são publicadas como `message.received`, com `data.media_type` igual a `image`, `data.media_id`, `data.media_mime_type` e a legenda em `data.text`. Baixe a imagem com `GET /api/v1/sessions/{session_id}/media/{media_id}` usando um token da empresa com escopo `messages:read`. O arquivo fica em armazenamento privado junto aos dados da API; uma limpeza iniciada no recebimento de imagens remove arquivos com mais de 30 dias. Se o download ou armazenamento falhar, o evento contém `data.media_error` em vez de `data.media_id`. O suporte de recebimento de áudio, vídeo e documentos ainda não está implementado.
+
 ```text
 X-BotuAPI-Signature-256: sha256=HEX(HMAC-SHA256(BOTUAPI_WEBHOOK_SECRET, corpo_bruto))
 ```

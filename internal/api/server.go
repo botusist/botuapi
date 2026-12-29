@@ -73,6 +73,7 @@ func New(manager *session.Manager, appDB, credentialDB *sql.DB, store *appstore.
 	mux.HandleFunc("PATCH /api/v1/sessions/{id}", server.updateSession)
 	mux.HandleFunc("GET /api/v1/sessions/{id}/qr", server.getQR)
 	mux.HandleFunc("GET /api/v1/sessions/{id}/capabilities", server.capabilities)
+	mux.HandleFunc("GET /api/v1/sessions/{id}/media/{media_id}", server.getIncomingMedia)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/connect", server.connect)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/reconnect", server.reconnect)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/disconnect", server.disconnect)

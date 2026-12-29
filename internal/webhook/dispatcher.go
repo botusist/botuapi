@@ -37,7 +37,7 @@ func New(secret string, logger *slog.Logger) *Dispatcher {
 		logger: logger,
 		wake:   make(chan struct{}, 1),
 		client: &http.Client{
-			Timeout: 10 * time.Second,
+			Timeout: 60 * time.Second,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return errors.New("redirecionamentos de webhook nao sao permitidos")
 			},

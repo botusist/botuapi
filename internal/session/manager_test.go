@@ -11,6 +11,37 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+func TestIncomingChatEventFilter(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		event *events.Message
+		want  bool
+	}{
+		{"nil event", nil, false},
+		{"nil message", &events.Message{}, false},
+		{"own message", &events.Message{Info: types.MessageInfo{MessageSource: types.MessageSource{IsFromMe: true}}, Message: &waE2E.Message{Conversation: proto.String("oi")}}, false},
+		{"protocol update", &events.Message{Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{}}}, false},
+		{"text", &events.Message{Message: &waE2E.Message{Conversation: proto.String("oi")}}, true},
+		{"image", &events.Message{Message: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isIncomingChatEvent(tc.event); got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestQuickReplyUsesWebCompatibleVersion(t *testing.T) {
+	button := &waE2E.InteractiveMessage_NativeFlowMessage_NativeFlowButton{Name: proto.String("quick_reply"), ButtonParamsJSON: proto.String(`{"id":"yes","display_text":"Sim"}`)}
+	message := quickReplyMessage("Escolha", "Rodape", []*waE2E.InteractiveMessage_NativeFlowMessage_NativeFlowButton{button})
+	interactive := message.GetInteractiveMessage()
+	flow := interactive.GetNativeFlowMessage()
+	if flow.GetMessageVersion() != 1 || len(flow.GetButtons()) != 1 || flow.GetButtons()[0].GetButtonParamsJSON() != button.GetButtonParamsJSON() || interactive.GetBody().GetText() != "Escolha" || interactive.GetFooter().GetText() != "Rodape" {
+		t.Fatal("quick reply content or version changed unexpectedly")
+	}
+}
+
 func TestWebhookSenderPrefersPhoneNumberOverLID(t *testing.T) {
 	info := types.MessageInfo{MessageSource: types.MessageSource{
 		Sender:    types.NewJID("214215805665451", types.HiddenUserServer),

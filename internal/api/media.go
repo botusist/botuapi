@@ -6,12 +6,32 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"os"
 	"path"
 	"strconv"
 	"strings"
 
 	"github.com/botuapi/server/internal/session"
 )
+
+func (s *Server) getIncomingMedia(w http.ResponseWriter, r *http.Request) {
+	if !s.requireSession(w, r, "messages:read", r.PathValue("id")) {
+		return
+	}
+	body, err := s.manager.ReadIncomingMedia(r.PathValue("id"), r.PathValue("media_id"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			http.NotFound(w, r)
+			return
+		}
+		s.internal(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", http.DetectContentType(body))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-store")
+	_, _ = w.Write(body)
+}
 
 const maxMultipartOverhead = 1 << 20
 

@@ -45,17 +45,22 @@ type runtime struct {
 }
 
 type Manager struct {
-	mu         sync.RWMutex
-	runtimes   map[string]*runtime
-	store      *appstore.Store
-	container  *sqlstore.Container
-	dispatcher *webhook.Dispatcher
-	logger     *slog.Logger
+	mu               sync.RWMutex
+	runtimes         map[string]*runtime
+	store            *appstore.Store
+	container        *sqlstore.Container
+	dispatcher       *webhook.Dispatcher
+	logger           *slog.Logger
+	mediaDir         string
+	mediaCleanupMu   sync.Mutex
+	lastMediaCleanup time.Time
 }
 
 func NewManager(store *appstore.Store, container *sqlstore.Container, dispatcher *webhook.Dispatcher, logger *slog.Logger) *Manager {
-	return &Manager{runtimes: make(map[string]*runtime), store: store, container: container, dispatcher: dispatcher, logger: logger}
+	return &Manager{runtimes: make(map[string]*runtime), store: store, container: container, dispatcher: dispatcher, logger: logger, mediaDir: "data/incoming-media"}
 }
+
+func (m *Manager) SetMediaDir(dir string) { m.mediaDir = dir }
 
 func (m *Manager) Restore(ctx context.Context) error {
 	sessions, err := m.store.ListSessions(ctx)
@@ -342,14 +347,18 @@ func (m *Manager) SendButtons(ctx context.Context, sessionID, to, text, footer s
 		params, _ := json.Marshal(map[string]string{"display_text": button.Text, "id": button.ID})
 		nativeButtons = append(nativeButtons, &waE2E.InteractiveMessage_NativeFlowMessage_NativeFlowButton{Name: proto.String("quick_reply"), ButtonParamsJSON: proto.String(string(params))})
 	}
+	return m.send(ctx, sessionID, to, quickReplyMessage(text, footer, nativeButtons))
+}
+
+func quickReplyMessage(text, footer string, nativeButtons []*waE2E.InteractiveMessage_NativeFlowMessage_NativeFlowButton) *waE2E.Message {
 	interactive := &waE2E.InteractiveMessage{
 		Body:               &waE2E.InteractiveMessage_Body{Text: proto.String(text)},
-		InteractiveMessage: &waE2E.InteractiveMessage_NativeFlowMessage_{NativeFlowMessage: &waE2E.InteractiveMessage_NativeFlowMessage{Buttons: nativeButtons, MessageVersion: proto.Int32(3)}},
+		InteractiveMessage: &waE2E.InteractiveMessage_NativeFlowMessage_{NativeFlowMessage: &waE2E.InteractiveMessage_NativeFlowMessage{Buttons: nativeButtons, MessageVersion: proto.Int32(1)}},
 	}
 	if footer != "" {
 		interactive.Footer = &waE2E.InteractiveMessage_Footer{Text: proto.String(footer)}
 	}
-	return m.send(ctx, sessionID, to, &waE2E.Message{InteractiveMessage: interactive})
+	return &waE2E.Message{InteractiveMessage: interactive}
 }
 
 func (m *Manager) SendURLButtons(ctx context.Context, sessionID, to, text, footer string, buttons []URLButton) (SendResult, error) {
@@ -509,6 +518,11 @@ func safeJID(client *whatsmeow.Client) string {
 }
 
 func (m *Manager) handleMessage(sessionID string, rt *runtime, evt *events.Message) {
+	// Protocol updates are not chat messages and must not open inbox threads.
+	// Outgoing messages must not be reported as incoming messages.
+	if !isIncomingChatEvent(evt) {
+		return
+	}
 	sender := webhookSender(context.Background(), rt.client, evt.Info)
 	data := map[string]any{
 		"message_id": evt.Info.ID,
@@ -519,6 +533,10 @@ func (m *Manager) handleMessage(sessionID string, rt *runtime, evt *events.Messa
 	}
 	if !evt.Info.SenderAlt.IsEmpty() {
 		data["sender_alt"] = evt.Info.SenderAlt.String()
+	}
+	if image := evt.Message.GetImageMessage(); image != nil {
+		m.handleIncomingImage(sessionID, rt, image, data)
+		return
 	}
 	if text := messageText(evt.Message); text != "" {
 		data["text"] = text
@@ -544,6 +562,10 @@ func (m *Manager) handleMessage(sessionID string, rt *runtime, evt *events.Messa
 		return
 	}
 	m.publish(sessionID, "message.received", data)
+}
+
+func isIncomingChatEvent(evt *events.Message) bool {
+	return evt != nil && !evt.Info.IsFromMe && evt.Message != nil && evt.Message.GetProtocolMessage() == nil
 }
 
 func messageReaction(ctx context.Context, client *whatsmeow.Client, evt *events.Message) *waE2E.ReactionMessage {
